@@ -140,6 +140,7 @@ const AppPackage = (() => {
   function _signingPayload(pkg) {
     return JSON.stringify({
       novabyte_app: pkg.novabyte_app,
+      novabyte_lib: pkg.novabyte_lib,
       manifest:     pkg.manifest,
       files:        pkg.files,
       compiled_at:  pkg.compiled_at
@@ -148,7 +149,7 @@ const AppPackage = (() => {
 
   // Signature encoding helpers.
   //
-  // NOVAAPP.md documents the package signature as base64url, and tools
+  // The `.novaapp` format documents the package signature as base64url, and tools
   // mirroring Studio's build (repackage.js et al.) emit base64url — but
   // signPackage/verifyPackage historically emitted and parsed plain hex.
   // A correctly-signed base64url package therefore NEVER verified against
@@ -516,7 +517,7 @@ const AppPackage = (() => {
   // ─── Package creation ────────────────────────────────────────────────────────
 
   async function createPackage(manifest, files, options = {}) {
-    const validation = validateManifest(manifest);
+    const validation = validateManifest(manifest, files);
     if (!validation.valid) throw new Error(`Invalid manifest: ${validation.errors.join(', ')}`);
     if (validation.warnings.length > 0) console.warn('[AppPackage] Warnings:', validation.warnings);
 
@@ -602,7 +603,7 @@ const AppPackage = (() => {
       }
     }
 
-    const validation = validateManifest(pkg.manifest);
+    const validation = validateManifest(pkg.manifest, pkg.files);
     if (!validation.valid) {
       const msg = `Invalid manifest: ${validation.errors.join(', ')}`;
       if (typeof EventLog !== 'undefined') {
@@ -795,7 +796,67 @@ const AppPackage = (() => {
     return new Set(Object.values(hostPermissions || {}).filter((value) => typeof value === 'string'));
   }
 
-  function validateManifest(manifest) {
+  function validateLibraryManifest(manifest, packagedFiles = null) {
+    const errors = [];
+    const warnings = [];
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))
+      return { valid: false, errors: ['Manifest is missing or not an object'], warnings };
+    if (manifest.kind !== 'library')
+      errors.push('kind must be "library"');
+    for (const field of ['id', 'version', 'entry']) {
+      if (!manifest[field]) errors.push(`Missing required field: ${field}`);
+    }
+    if (manifest.id && typeof manifest.id === 'string'
+        && !/^[a-z][a-z0-9]*(\.[a-z0-9]+)+$/.test(manifest.id))
+      errors.push(`Invalid library ID "${manifest.id}". Must be reverse domain format.`);
+    if (manifest.version && typeof manifest.version === 'string'
+        && !/^\d+\.\d+\.\d+$/.test(manifest.version))
+      warnings.push(`Version "${manifest.version}" doesn't follow semver (x.y.z)`);
+    if (typeof manifest.entry !== 'string'
+        || /^(?:\/|[A-Za-z]:)/.test(manifest.entry)
+        || manifest.entry.includes('\\')
+        || /[\x00-\x1f\x7f]/.test(manifest.entry)
+        || manifest.entry.split('/').includes('..')
+        || !/\.js$/i.test(manifest.entry))
+      errors.push('entry must name a packaged JavaScript file');
+    if (!Array.isArray(manifest.exports) || manifest.exports.length === 0)
+      errors.push('exports must be a non-empty array');
+    else {
+      const seen = new Set();
+      manifest.exports.forEach((name, index) => {
+        if (typeof name !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name))
+          errors.push(`exports[${index}] must be a valid JavaScript export name`);
+        else if (seen.has(name)) errors.push(`exports[${index}] is duplicated`);
+        else seen.add(name);
+      });
+    }
+    if (manifest.styles !== undefined) {
+      if (!Array.isArray(manifest.styles))
+        errors.push('styles must be an array');
+      else manifest.styles.forEach((style, index) => {
+        if (typeof style !== 'string' || !/\.css$/i.test(style)
+            || /^(?:\/|[A-Za-z]:)/.test(style)
+            || style.includes('\\')
+            || /[\x00-\x1f\x7f]/.test(style)
+            || style.split('/').includes('..'))
+          errors.push(`styles[${index}] must name a safe packaged CSS file`);
+      });
+    }
+    if (packagedFiles && typeof packagedFiles === 'object') {
+      const packageFiles = new Set(Object.keys(packagedFiles));
+      if (typeof manifest.entry === 'string' && !packageFiles.has(manifest.entry))
+        errors.push(`entry file "${manifest.entry}" is not among the packaged files`);
+      if (Array.isArray(manifest.styles)) {
+        manifest.styles.forEach((style) => {
+          if (!packageFiles.has(style))
+            errors.push(`style file "${style}" is not among the packaged files`);
+        });
+      }
+    }
+    return { valid: errors.length === 0, errors, warnings };
+  }
+
+  function validateManifest(manifest, packagedFiles = null) {
     const errors = [], warnings = [];
     if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
       return { valid: false, errors: ['Manifest is missing or not an object'], warnings: [] };
@@ -811,6 +872,131 @@ const AppPackage = (() => {
     }
     if (manifest.version && !/^\d+\.\d+\.\d+$/.test(manifest.version))
       warnings.push(`Version "${manifest.version}" doesn't follow semver (x.y.z)`);
+    if (manifest.buildNumber !== undefined &&
+        (!Number.isSafeInteger(manifest.buildNumber) || manifest.buildNumber <= 0))
+      errors.push('buildNumber must be a positive safe integer');
+    if (manifest.entry && (typeof manifest.entry !== 'string'
+        || /^(?:\/|[A-Za-z]:)/.test(manifest.entry)
+        || manifest.entry.includes('\\')
+        || /[\x00-\x1f\x7f]/.test(manifest.entry)
+        || manifest.entry.split('/').includes('..')
+        || manifest.entry.split(':').length > 1))
+      errors.push('entry must be a safe relative packaged file path');
+    if (manifest.guestEntry !== undefined &&
+        (typeof manifest.guestEntry !== 'string'
+        || /^(?:\/|[A-Za-z]:)/.test(manifest.guestEntry)
+        || manifest.guestEntry.includes('\\')
+        || /[\x00-\x1f\x7f]/.test(manifest.guestEntry)
+        || manifest.guestEntry.split('/').includes('..')
+        || manifest.guestEntry.split(':').length > 1))
+      errors.push('guestEntry must be a safe relative packaged file path');
+    if (packagedFiles && typeof packagedFiles === 'object') {
+      const packageFiles = new Set(Object.keys(packagedFiles));
+      for (const field of ['entry', 'guestEntry', 'unrestrictedEntry']) {
+        if (typeof manifest[field] === 'string' && !packageFiles.has(manifest[field]))
+          errors.push(`${field} file "${manifest[field]}" is not among the packaged files`);
+      }
+    }
+    if (manifest.allowPopupsToEscapeSandbox !== undefined &&
+        typeof manifest.allowPopupsToEscapeSandbox !== 'boolean')
+      errors.push('allowPopupsToEscapeSandbox must be a boolean');
+    if (manifest.allowNestedWebview !== undefined &&
+        typeof manifest.allowNestedWebview !== 'boolean')
+      errors.push('allowNestedWebview must be a boolean');
+    if (manifest.sandbox !== undefined) {
+      if (!manifest.sandbox || typeof manifest.sandbox !== 'object' || Array.isArray(manifest.sandbox))
+        errors.push('sandbox must be an object');
+      else {
+        for (const key of Object.keys(manifest.sandbox)) {
+          if (key !== 'allowSameOrigin') errors.push(`sandbox.${key} is not supported`);
+        }
+        if (manifest.sandbox.allowSameOrigin !== undefined &&
+            typeof manifest.sandbox.allowSameOrigin !== 'boolean')
+          errors.push('sandbox.allowSameOrigin must be a boolean');
+      }
+    }
+    if (manifest.stores !== undefined) {
+      if (!manifest.stores || typeof manifest.stores !== 'object' || Array.isArray(manifest.stores))
+        errors.push('stores must be an object');
+      else {
+        for (const key of Object.keys(manifest.stores)) {
+          if (!['files', 'secrets', 'alarms', 'config'].includes(key)) {
+            errors.push(`stores.${key} is not supported`);
+          } else if (!manifest.stores[key] || typeof manifest.stores[key] !== 'object'
+              || !['keep', 'delete'].includes(manifest.stores[key].onUninstall)) {
+            errors.push(`stores.${key}.onUninstall must be "keep" or "delete"`);
+          }
+        }
+      }
+    }
+    if (manifest.registryScopes !== undefined) {
+      if (!Array.isArray(manifest.registryScopes))
+        errors.push('registryScopes must be an array');
+      else if (manifest.registryScopes.some((scope) => typeof scope !== 'string'))
+        errors.push('registryScopes must contain only strings');
+    }
+    if (manifest.nxf !== undefined && manifest.nxf !== 1)
+      errors.push('Unsupported nxf version');
+    if (manifest.nxf === 1) {
+      if (manifest.units !== undefined) {
+        if (!Array.isArray(manifest.units) || manifest.units.length === 0)
+          errors.push('units must be a non-empty array');
+        else if (manifest.units.length > 16)
+          errors.push('units has more than 16 entries');
+        else {
+          const names = new Set();
+          let windowUnits = 0;
+          manifest.units.forEach((unit, index) => {
+            if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+              errors.push(`units[${index}] must be an object`);
+              return;
+            }
+            if (typeof unit.name !== 'string' || !/^([a-z][a-z0-9-]{0,31})$/.test(unit.name))
+              errors.push(`units[${index}].name is invalid`);
+            else if (names.has(unit.name)) errors.push(`units[${index}] has a duplicate name`);
+            else names.add(unit.name);
+            if (!['window', 'background', 'push'].includes(unit.run))
+              errors.push(`units[${index}].run is invalid`);
+            if (unit.run === 'window') windowUnits++;
+            if (unit.run === 'window' && unit.file !== manifest.entry)
+              errors.push(`Window unit "${unit.name || index}" must use manifest entry "${manifest.entry}"`);
+            if (unit.name === 'main' && unit.run !== 'window')
+              errors.push('Unit name "main" is reserved for the window unit');
+            if (typeof unit.file !== 'string')
+              errors.push(`units[${index}].file must be a packaged file path`);
+            else if (packagedFiles && typeof packagedFiles === 'object'
+                && !Object.keys(packagedFiles).includes(unit.file))
+              errors.push(`Unit ${unit.name || index} file ${unit.file} is not among the packaged files`);
+            if (unit.can !== undefined) {
+              if (!Array.isArray(unit.can)
+                  || unit.can.some((permission) => typeof permission !== 'string')) {
+                errors.push(`units[${index}].can must be an array of permission names`);
+              } else {
+                const declared = new Set([
+                  ...(Array.isArray(manifest.permissions) ? manifest.permissions : []),
+                  ...(Array.isArray(manifest.optionalPermissions) ? manifest.optionalPermissions : []),
+                ]);
+                unit.can.forEach((permission) => {
+                  if (!declared.has(permission))
+                    errors.push(`units[${index}].can contains undeclared permission "${permission}"`);
+                });
+              }
+            }
+          });
+          if (windowUnits > 1) errors.push('Only one window unit is allowed');
+        }
+      }
+    } else if (manifest.units !== undefined) {
+      warnings.push('units is present without nxf: 1 and will be ignored');
+    }
+    if (manifest.uses !== undefined) {
+      if (!Array.isArray(manifest.uses))
+        errors.push('uses must be an array');
+      else manifest.uses.forEach((dependency, index) => {
+        if (!dependency || typeof dependency !== 'object' || Array.isArray(dependency))
+          errors.push(`uses[${index}] must be an object`);
+      });
+    }
     if (manifest.handles !== undefined) {
       const handles = manifest.handles;
       if (!handles || typeof handles !== 'object' || Array.isArray(handles)) {
@@ -960,6 +1146,15 @@ const AppPackage = (() => {
       if (manifest.icon.length > MAX_ICON_DATA_URI_BYTES) {
         errors.push(`Icon data URI exceeds ${MAX_ICON_DATA_URI_BYTES} byte limit (got ~${manifest.icon.length} bytes) — use a smaller image or reference a file in the package instead`);
       }
+    } else if (typeof manifest.icon === 'string' && manifest.icon) {
+      if (/^(?:\/|[A-Za-z]:)/.test(manifest.icon)
+          || manifest.icon.includes('\\')
+          || /[\x00-\x1f\x7f]/.test(manifest.icon)
+          || manifest.icon.split('/').includes('..'))
+        errors.push('icon must be a safe relative packaged asset path or data URI');
+      if (packagedFiles && typeof packagedFiles === 'object'
+          && !Object.keys(packagedFiles).includes(manifest.icon))
+        errors.push(`Icon file "${manifest.icon}" is not among the packaged files`);
     }
     if (manifest.defaultSize &&
         (!Array.isArray(manifest.defaultSize) || manifest.defaultSize.length !== 2))
@@ -974,7 +1169,7 @@ const AppPackage = (() => {
   }
 
   return {
-    validateManifest, createPackage, signPackage, verifyPackage,
+    validateManifest, validateLibraryManifest, createPackage, signPackage, verifyPackage,
     verifyAgainstTrustStore, generateSigningKeyPair,
     installPackage, uninstallPackage, extractPackage, inspectPackage,
     computeIntegrity, verifyIntegrity,

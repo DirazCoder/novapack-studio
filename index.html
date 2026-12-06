@@ -618,7 +618,7 @@
             <circle cx="17.1" cy="16.8" r="3.1" stroke="currentColor" stroke-width="1.5" />
             <path d="m19.4 19.1 1.8 1.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
           </svg>
-          Inspect .novaapp
+          Inspect Package
         </button>
         <button class="sidebar-btn" id="btn-editor-settings">
           <svg class="sidebar-btn-icon sidebar-btn-icon--settings" viewBox="0 0 24 24" fill="none"
@@ -718,6 +718,12 @@
             <div class="open-editors-list" id="open-editors-list"></div>
           </section>
           <div class="file-tree" id="file-tree"></div>
+          <div class="project-rail-footer">
+            <button class="project-delete-btn" id="btn-delete-project" type="button">
+              <svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-trash" /></svg>
+              <span>Delete project</span>
+            </button>
+          </div>
           <button class="rail-collapse-btn" id="btn-collapse-rail" title="Collapse file tree" aria-label="Collapse file tree"><svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-chevron-left" /></svg></button>
         </div>
         <div class="rail-resize-handle" id="rail-resize-handle" role="separator" aria-orientation="vertical"
@@ -766,6 +772,12 @@
                   <svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-eye" /></svg>
                   <span>Preview</span>
                 </button>
+                <div class="editor-mode-switch hidden" id="editor-source-view-switch" role="group" aria-label="File view">
+                  <button class="editor-mode-switch-btn" id="btn-editor-code" type="button"
+                    aria-label="Show source code" aria-pressed="true">Code</button>
+                  <button class="editor-mode-switch-btn" id="btn-editor-source-preview" type="button"
+                    aria-label="Show file preview" aria-pressed="false">Preview</button>
+                </div>
                 <span class="editor-toolbar-divider" aria-hidden="true"></span>
                 <div class="editor-zoom-control" role="group" aria-label="Editor text size">
                   <button class="editor-zoom-btn" id="btn-editor-font-dec" type="button"
@@ -810,6 +822,7 @@
                 <div id="cm-editor-host" class="hidden"></div>
                 <div class="file-preview-image hidden" id="file-preview-image">
                   <img id="file-preview-img" src="" alt="Preview">
+                  <div class="file-preview-markdown hidden" id="file-preview-markdown"></div>
                   <div class="file-preview-meta" id="file-preview-meta"></div>
                 </div>
               </div>
@@ -1533,7 +1546,7 @@
                 <div>
                   <div class="build-page-eyebrow">PACKAGE PIPELINE</div>
                   <h2 class="build-page-title">Build</h2>
-                  <p class="build-page-description">Package the current project with the signing and integrity settings from Sign.</p>
+                  <p class="build-page-description">Choose a configured target to bundle its files into a package.</p>
                 </div>
                 <span class="build-page-step">01 <span>/</span> 02</span>
               </header>
@@ -1559,6 +1572,13 @@
                     <p class="build-profile-hint">Profiles save build options, never private signing keys. A selected signing method still needs its key configured in Sign.</p>
                   </div>
                   <div class="build-settings-grid">
+                    <div class="build-config-row">
+                      <label class="field-label" for="build-target-select">Build target</label>
+                      <select class="field-input" id="build-target-select" aria-label="Build target">
+                        <option value="">No project loaded</option>
+                      </select>
+                      <small class="build-profile-hint">Targets and file rules come from novapack.json. Multiple targets get separate output folders.</small>
+                    </div>
                     <div class="build-config-row">
                       <label class="field-label" for="build-outdir">Output directory</label>
                       <div class="path-input-row">
@@ -2650,7 +2670,7 @@
           <div class="about-identity">
             <div class="about-name">NovaByte Studio</div>
             <p class="about-tagline">Build, package, and ship apps for NovaByte OS.</p>
-            <div class="about-version" id="about-version">Version 1.2.34</div>
+            <div class="about-version" id="about-version">Version 1.2.35</div>
           </div>
         </section>
         <div class="about-details">
@@ -2943,7 +2963,7 @@
             <p>Studio lists all 52 current permissions in the Permissions tab. Some also require manifest opt-ins: <code>sandbox:nested-webview</code> needs <code>"allowNestedWebview": true</code>, <code>sandbox:same-origin</code> needs <code>"sandbox": { "allowSameOrigin": true }</code>, and <code>sandbox:escape-popups</code> needs <code>"allowPopupsToEscapeSandbox": true</code>. Both the permission and its opt-in are required. Low-risk permissions are auto-granted unless previously denied; denial does not block app launch.</p>
 
             <p><strong>Still stuck?</strong></p>
-            <p>Open the Command Palette (<kbd>Ctrl+Shift+P</kbd>) and search for an action by name, or consult <code>NOVAAPP.md</code> in the Studio repository for the complete manifest, permission, and IPC API reference.</p>
+            <p>Open the Command Palette (<kbd>Ctrl+Shift+P</kbd>) and search for an action by name. See <code>docs/guide.md</code> for the app workflow and manifest, <code>docs/permissions.md</code> for permissions, <code>docs/api-reference.md</code> for IPC/APIs, and <code>docs/nxf.md</code> for NXF units.</p>
           </div>
 
         </div>
@@ -2985,7 +3005,7 @@
     // If the bundle properly set window.CM directly (non-IIFE approach), those are already available
     // This block is just a fallback for IIFE bundles.
   </script>
-  <script src="node_modules/markdown-it/dist/browser/markdown-it.umd.min.js"></script>
+  <script src="./src/ui/nitpicky-md.bundle.js"></script>
   <script src="node_modules/dompurify/dist/purify.min.js"></script>
   <script src="./src/ui/design-pro.js"></script>
   <script src="./src/ui/app.js"></script>

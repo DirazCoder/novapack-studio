@@ -179,7 +179,7 @@ when the plugin is deactivated.
 |---|---|
 | `project:open` | `{ directory: string, name: string }` |
 | `tab:change` | `{ previous: string, current: string }` |
-| `build:start` | `{ projectDirectory: string, outputDirectory: string }` |
+| `build:start` | `{ projectDirectory: string, outputDirectory: string, target: { name: string, type: "app" \| "library" } }` |
 | `build:log` | `{ projectDirectory: string, type: string, message: string }`; emitted for builder log messages. |
 | `build:complete` | `{ projectDirectory: string, outputFile: string \| null }` |
 | `build:error` | `{ projectDirectory: string, error: string }` |
@@ -365,16 +365,20 @@ Built-in view IDs are `editor`, `manifest`, `design`, `permissions`, `build`,
 ### Build (`api.build`)
 
 `await api.build.run()` runs Studio's normal build flow for the current project,
-using the settings currently selected in the Build and Sign views. It saves the
-manifest first and updates the normal UI and build history.
+using the settings currently selected in the Build and Sign views. It saves app
+manifests first and updates the normal UI and build history. If the project has
+`novapack.json`, it builds the selected target; otherwise Studio infers a single
+app or library target from the root manifest.
 
 It resolves to `{ success: true, outputFile: string | null }` after a
 successful build or `{ success: false, error: string }` if there is no project,
-another build is running, manifest validation fails, or the build fails.
+another build is running, the target configuration or manifest is invalid, or
+the build fails.
 For an actual build attempt, `build:start` and then `build:complete` or
 `build:error` are emitted; builder output is also delivered through
-`build:log`. Early exits (no project, busy, or manifest save failure) return a
-failure result without emitting build lifecycle events.
+`build:log`. Early exits (no project, busy, invalid target/configuration, or
+manifest save failure) return a failure result without emitting build lifecycle
+events.
 
 ### Project templates (`api.templates`)
 
@@ -405,7 +409,7 @@ not grant extra privileges to a Studio plugin.
 
 | Method | Behavior |
 |---|---|
-| `api.packages.inspect(packagePath)` | Synchronously inspects a `.novaapp` and returns its format, manifest, file paths/count, signature metadata, compile time, and package size. Throws for an unreadable or invalid package. |
+| `api.packages.inspect(packagePath)` | Synchronously inspects a `.novaapp` or `.novalib` and returns its format, package type, manifest, file paths/count, signature metadata, compile time, and package size. Throws for an unreadable or invalid package. |
 | `await api.packages.verify(packagePath, trustStore = [])` | Verifies the package against the supplied trust store (`[{ name, publicKey }]`). With the default empty trust store, signed packages are not trusted. Resolves to `{ valid, signer, reason, manifest }`; unsigned packages return `valid: false`. |
 | `api.packages.listActions(packagePath)` | Synchronously returns sorted unique `nova:` action strings found in the package files. |
 
@@ -729,7 +733,9 @@ requirements are not met.
 
 ### Build progress and history (`api.build`)
 
-`api.build.run({ outDir?, clean? })` accepts only these options. `outDir` is
+`api.build.run({ outDir?, clean?, targetName? })` accepts only these options.
+`targetName` selects a configured `novapack.json` target and defaults to the
+Build view's current selection. `outDir` is
 resolved relative to the project directory unless absolute; `clean` overrides
 the Build view's clean-output setting. Studio refuses to clean an output
 directory that contains the project. Resolves to `{ success: true,

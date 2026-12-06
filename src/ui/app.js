@@ -43,7 +43,7 @@ const IS_MAC = (typeof process !== 'undefined' && process.platform
 const MOD_KEY = IS_MAC ? '\u2318' : 'Ctrl';
 
 const {
-  build,
+  buildTarget,
   inspect,
   verify,
   listActions,
@@ -52,7 +52,8 @@ const {
   previewProjectFiles,
   walkProjectFiles,
 } = require('./src/sdk/builder.js');
-const { TEMPLATES, create } = require('./src/sdk/templates.js');
+const { resolveBuildTargets } = require('./src/sdk/build-config.js');
+const { TEMPLATES, create, ensureNxfWindowUnit } = require('./src/sdk/templates.js');
 const AppPackage = require('./src/sdk/app-package.js');
 const {
   downloadCommunityTemplate,
@@ -782,6 +783,7 @@ let _fileTreeWatcherTimer = null;
 let _fileTreeDragAbort = null; // AbortController for the tree's drag/drop listeners
 let _gitStatusRefreshId = 0;
 let _studioBuildProgress = 0;
+let _selectedBuildTargetName = '';
 let _studioPluginContextMenuListenersInstalled = false;
 
 let _manifestWatcher = null;
@@ -1216,7 +1218,7 @@ function _initOsThemeListener() {
 }
 
 // Version
-const STUDIO_VERSION = '1.2.34';
+const STUDIO_VERSION = '1.2.35';
 const GITHUB_REPO = 'DirazCoder/novapack-studio';
 
 // Theme
@@ -2276,6 +2278,7 @@ async function loadProject(dir) {
       name: state.projectName,
     });
   }
+  if (previousProjectDirectory !== dir) _selectedBuildTargetName = '';
   state.projectDir = dir;
   state.projectName = manifest.name || path.basename(dir);
   if (_fileTreeFilterTimer) clearTimeout(_fileTreeFilterTimer);
@@ -2288,6 +2291,7 @@ async function loadProject(dir) {
   addRecent(dir, state.projectName);
   populateManifestForm(manifest);
   populateFileTree(dir);
+  _refreshBuildTargets();
 
   // Replace any watchers / drag handlers from a previously-open project.
   _teardownProjectHandlers();
@@ -2297,20 +2301,21 @@ async function loadProject(dir) {
   // pattern doesn't fire twice.
   try {
     _manifestWatcher = fs.watch(dir, { persistent: false }, (eventType, filename) => {
-      if (eventType !== 'change' || !filename) return;
-      if (filename !== 'manifest.json' && filename !== 'novaapp.json') return;
+      if (!filename) return;
+      if (eventType !== 'change' && !(eventType === 'rename' && filename === 'novapack.json')) return;
+      if (filename !== 'manifest.json' && filename !== 'novaapp.json' && filename !== 'novapack.json') return;
       if (_manifestWatcherTimer) clearTimeout(_manifestWatcherTimer);
       _manifestWatcherTimer = setTimeout(() => {
         _manifestWatcherTimer = null;
         if (state.projectDir !== dir) return;
         const updated = _readManifest(dir);
-        if (updated && !updated._error) {
+        if (updated && !updated._error && filename !== 'novapack.json') {
           if (state.activeTab !== 'permissions') {
             populateManifestForm(updated);
           }
           _designInvalidate();
         }
-        _renderBuildContentsPreview();
+        _refreshBuildTargets();
       }, 150);
     });
   } catch {
@@ -8144,7 +8149,9 @@ function _toggleDirExpand(item, dirPath, depth) {
 
 // File editor
 
-const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.ico', '.bmp']);
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.bmp']);
+const SOURCE_PREVIEW_EXTS = new Set(['.svg', '.md', '.markdown']);
+const MARKDOWN_EXTS = new Set(['.md', '.markdown']);
 const BINARY_EXTS = new Set(['.zip', '.tar', '.gz', '.exe', '.bin', '.pdf',
   '.woff', '.woff2', '.ttf', '.eot', '.mp3', '.wav', '.ogg']);
 
@@ -8156,6 +8163,18 @@ let _contextTarget = null;
 const EDITOR_CLIPBOARD = typeof navigator !== 'undefined' ? navigator.clipboard : null;
 let activeTabIndex = -1;
 let _closeGuardEnabled = false;
+
+function _revokeTabPreviewUrl(tab) {
+  if (!tab?.previewObjectUrl) return;
+  URL.revokeObjectURL(tab.previewObjectUrl);
+  tab.previewObjectUrl = null;
+}
+
+function _clearEditorTabs() {
+  for (const tab of tabs) _revokeTabPreviewUrl(tab);
+  tabs.length = 0;
+  activeTabIndex = -1;
+}
 
 function _getActiveTab() {
   return tabs[activeTabIndex] ?? null;
@@ -8432,6 +8451,9 @@ function _updateEditorToolbar() {
   const ext = tab ? path.extname(tab.filePath).toLowerCase() : '';
   const isImage = !!tab && IMAGE_EXTS.has(ext);
   const isHtml = ext === '.html' || ext === '.htm';
+  const hasSourcePreview = !!tab && SOURCE_PREVIEW_EXTS.has(ext);
+  const isSourcePreview = hasSourcePreview && tab.viewMode === 'preview';
+  const codeActive = !!tab && !isImage && !isSourcePreview;
   const canCheckSyntax = !!_SYNTAX_LOADER_MAP[ext]
     || ['.json', '.novaapp', '.css', '.html', '.htm'].includes(ext);
   const breadcrumbs = $('editor-breadcrumbs');
@@ -8469,13 +8491,13 @@ function _updateEditorToolbar() {
 
   const settings = window.CM?.getSettings();
   const controls = [
-    ['btn-editor-find', !!tab && !isImage],
-    ['btn-editor-wrap', !!tab && !isImage],
+    ['btn-editor-find', codeActive],
+    ['btn-editor-wrap', codeActive],
     ['btn-editor-preview', !!tab && isHtml],
-    ['btn-editor-font-dec', !!tab && !isImage && (settings?.fontSize ?? 13) > 10],
-    ['btn-editor-font-inc', !!tab && !isImage && (settings?.fontSize ?? 13) < 24],
-    ['btn-diff-vs-saved', !!tab && !isImage],
-    ['btn-check-syntax', !!tab && !isImage && canCheckSyntax],
+    ['btn-editor-font-dec', codeActive && (settings?.fontSize ?? 13) > 10],
+    ['btn-editor-font-inc', codeActive && (settings?.fontSize ?? 13) < 24],
+    ['btn-diff-vs-saved', codeActive],
+    ['btn-check-syntax', codeActive && canCheckSyntax],
     ['btn-editor-save', !!tab && !isImage],
     ['btn-editor-save-all', tabs.some((openTab) =>
       openTab.isDirty && !IMAGE_EXTS.has(path.extname(openTab.filePath).toLowerCase()))],
@@ -8488,7 +8510,12 @@ function _updateEditorToolbar() {
   const wrapButton = $('btn-editor-wrap');
   if (wrapButton) wrapButton.setAttribute('aria-pressed', String(settings?.wordWrap === true));
   const previewButton = $('btn-editor-preview');
+  previewButton?.classList.toggle('hidden', !isHtml);
   if (previewButton) previewButton.setAttribute('aria-pressed', String(_previewVisible && isHtml));
+  const sourceViewSwitch = $('editor-source-view-switch');
+  sourceViewSwitch?.classList.toggle('hidden', !hasSourcePreview);
+  $('btn-editor-code')?.setAttribute('aria-pressed', String(!!tab && tab.viewMode !== 'preview'));
+  $('btn-editor-source-preview')?.setAttribute('aria-pressed', String(!!tab && tab.viewMode === 'preview'));
   const fontSize = $('editor-font-size');
   if (fontSize) fontSize.textContent = `${settings?.fontSize ?? 13}px`;
   const tabbar = $('editor-tabbar');
@@ -8539,6 +8566,7 @@ async function _closeTab(index) {
       ? path.relative(state.projectDir, tab.filePath).split(path.sep).join('/')
       : tab.filePath,
   });
+  _revokeTabPreviewUrl(tab);
   tabs.splice(index, 1);
 
   if (!tabs.length) {
@@ -8572,8 +8600,13 @@ function _loadTabIntoEditor(tab) {
 
   if (IMAGE_EXTS.has(ext)) {
     if (window.CM) window.CM.destroy();
+    $('cm-editor-host')?.classList.add('hidden');
+    $('editor-empty-state')?.classList.add('hidden');
     $('file-preview-image').classList.remove('hidden');
-    $('file-preview-img').src = 'file://' + tab.filePath;
+    $('file-preview-image').classList.remove('file-preview-image--markdown');
+    $('file-preview-img').classList.remove('hidden');
+    $('file-preview-markdown').classList.add('hidden');
+    $('file-preview-img').src = pathToFileURL(tab.filePath).href;
     try {
       const stat = fs.statSync(tab.filePath);
       $('file-preview-meta').textContent =
@@ -8584,15 +8617,27 @@ function _loadTabIntoEditor(tab) {
     $('status-bar')?.classList.add('status-bar-hidden');
   } else {
     $('file-preview-image').classList.add('hidden');
+    $('file-preview-image').classList.remove('file-preview-image--markdown');
+    $('file-preview-img').src = '';
+    $('file-preview-img').classList.remove('hidden');
+    $('file-preview-markdown').classList.add('hidden');
     if (window.CM) {
       const content = (tab.liveContent !== undefined) ? tab.liveContent : tab.originalContent;
       window.CM.mount(content, ext, tab.filePath, state.projectDir, _onCmChange, saveOpenFile, () => {
         _updateStatusBar();
         _emitEditorSelectionChange();
       }).then(() => {
+        if (_getActiveTab() !== tab) return;
         _updateStatusBar();
         _emitEditorSelectionChange();
-        window.CM?.focus();
+        if (tab.viewMode === 'preview' && SOURCE_PREVIEW_EXTS.has(ext)) {
+          $('cm-editor-host')?.classList.add('hidden');
+          $('file-preview-image').classList.remove('hidden');
+          _refreshSourcePreview(tab);
+        } else {
+          $('cm-editor-host')?.classList.remove('hidden');
+          window.CM?.focus();
+        }
         // Run the live permission scan immediately on open/switch, not just
         // on the next keystroke -- otherwise switching to a file that
         // already has undeclared nova: calls shows nothing until you type.
@@ -8604,6 +8649,59 @@ function _loadTabIntoEditor(tab) {
   }
 
   _refreshPreviewIfVisible();
+  _updateEditorToolbar();
+}
+
+function _refreshSourcePreview(tab = _getActiveTab()) {
+  if (!tab || tab.viewMode !== 'preview') return;
+  const ext = path.extname(tab.filePath).toLowerCase();
+  if (!SOURCE_PREVIEW_EXTS.has(ext)) return;
+  const content = tab === _getActiveTab() && window.CM
+    ? window.CM.getValue()
+    : (tab.liveContent !== undefined ? tab.liveContent : tab.originalContent);
+  const preview = $('file-preview-image');
+  const image = $('file-preview-img');
+  const markdown = $('file-preview-markdown');
+  const isMarkdown = MARKDOWN_EXTS.has(ext);
+  preview.classList.toggle('file-preview-image--markdown', isMarkdown);
+  $('file-preview-meta').textContent =
+    `${path.basename(tab.filePath)} \u00b7 ${_formatSize(Buffer.byteLength(content, 'utf8'))}`;
+
+  if (isMarkdown) {
+    image.classList.add('hidden');
+    markdown.classList.remove('hidden');
+    const rawHtml = typeof window.nitpickyMd?.render === 'function'
+      ? window.nitpickyMd.render(content, { dialect: 'gfm' })
+      : `<pre>${_escHtml(content)}</pre>`;
+    markdown.innerHTML = typeof DOMPurify !== 'undefined'
+      ? DOMPurify.sanitize(rawHtml, { USE_PROFILES: { html: true } })
+      : `<pre>${_escHtml(content)}</pre>`;
+    return;
+  }
+
+  markdown.classList.add('hidden');
+  image.classList.remove('hidden');
+  const previousUrl = tab.previewObjectUrl;
+  tab.previewObjectUrl = URL.createObjectURL(new Blob([content], { type: 'image/svg+xml' }));
+  image.src = tab.previewObjectUrl;
+  if (previousUrl) URL.revokeObjectURL(previousUrl);
+}
+
+function _setSourceFileMode(mode) {
+  const tab = _getActiveTab();
+  const ext = tab ? path.extname(tab.filePath).toLowerCase() : '';
+  if (!tab || !SOURCE_PREVIEW_EXTS.has(ext)) return;
+  tab.viewMode = mode;
+  if (mode === 'preview') {
+    _refreshSourcePreview(tab);
+    $('cm-editor-host')?.classList.add('hidden');
+    $('editor-empty-state')?.classList.add('hidden');
+    $('file-preview-image')?.classList.remove('hidden');
+  } else {
+    $('file-preview-image')?.classList.add('hidden');
+    $('cm-editor-host')?.classList.remove('hidden');
+    window.CM?.focus();
+  }
   _updateEditorToolbar();
 }
 
@@ -8636,7 +8734,7 @@ function openFileEditor(filePath) {
       path: state.projectDir
         ? path.relative(state.projectDir, filePath).split(path.sep).join('/')
         : filePath,
-      isImage: IMAGE_EXTS.has(ext),
+      isImage: IMAGE_EXTS.has(ext) || ext === '.svg',
       reusedTab: true,
     });
     return;
@@ -8653,10 +8751,12 @@ function openFileEditor(filePath) {
   // Reuse existing preview tab if there is one, otherwise open a new tab.
   const previewIdx = tabs.findIndex((t) => t.preview);
   if (previewIdx !== -1) {
-    tabs[previewIdx] = { filePath, originalContent, isDirty: false, preview: true };
+    const oldTab = tabs[previewIdx];
+    _revokeTabPreviewUrl(oldTab);
+    tabs[previewIdx] = { filePath, originalContent, isDirty: false, preview: true, viewMode: 'code' };
     activeTabIndex = previewIdx;
   } else {
-    tabs.push({ filePath, originalContent, isDirty: false, preview: true });
+    tabs.push({ filePath, originalContent, isDirty: false, preview: true, viewMode: 'code' });
     activeTabIndex = tabs.length - 1;
   }
 
@@ -8669,7 +8769,7 @@ function openFileEditor(filePath) {
     path: state.projectDir
       ? path.relative(state.projectDir, filePath).split(path.sep).join('/')
       : filePath,
-    isImage: IMAGE_EXTS.has(ext),
+    isImage: IMAGE_EXTS.has(ext) || ext === '.svg',
     reusedTab: false,
   });
 }
@@ -8695,6 +8795,7 @@ function _onCmChange() {
     length: window.CM.getValue().length,
   });
   _onEditorContentChanged();
+  _refreshSourcePreview(tab);
   _scheduleLivePermissionScan();
 }
 
@@ -10444,8 +10545,7 @@ function _createStudioPluginApi(plugin) {
         state.projectName = null;
         state.gitRoot = null;
         state.gitStatus = null;
-        tabs.length = 0;
-        activeTabIndex = -1;
+        _clearEditorTabs();
         window.CM?.destroy();
         _renderTabs();
         showScreen('welcome');
@@ -11958,11 +12058,66 @@ function _readProjectVersion() {
   }
 }
 
+function _selectedBuildTarget(config = resolveBuildTargets(state.projectDir)) {
+  return config.targets.find((target) => target.name === _selectedBuildTargetName)
+    || config.targets.find((target) => target.name === config.defaultTarget)
+    || config.targets[0];
+}
+
+function _buildButtonLabel(target = null) {
+  try {
+    const selected = target || (state.projectDir ? _selectedBuildTarget() : null);
+    return selected?.type === 'library' ? 'Build Library' : 'Build Package';
+  } catch {
+    return 'Build Package';
+  }
+}
+
+function _refreshBuildTargets() {
+  const select = $('build-target-select');
+  if (!select) return;
+  if (!state.projectDir) {
+    _selectedBuildTargetName = '';
+    select.replaceChildren(new Option('No project loaded', ''));
+    select.disabled = true;
+    _updateBuildSummary();
+    return;
+  }
+  try {
+    const config = resolveBuildTargets(state.projectDir);
+    const selected = config.targets.find((target) => target.name === _selectedBuildTargetName)
+      || config.targets.find((target) => target.name === config.defaultTarget);
+    _selectedBuildTargetName = selected.name;
+    select.replaceChildren(...config.targets.map((target) => new Option(
+      `${target.name} — ${target.type === 'library' ? 'Library' : 'App'}`,
+      target.name,
+    )));
+    select.value = _selectedBuildTargetName;
+    select.disabled = state.building || config.targets.length < 2;
+    select.title = config.configPath
+      ? 'Build targets are defined in novapack.json'
+      : 'Add novapack.json to define multiple build targets';
+  } catch (error) {
+    _selectedBuildTargetName = '';
+    select.replaceChildren(new Option('Invalid novapack.json', ''));
+    select.disabled = true;
+    select.title = error.message;
+  }
+  _updateBuildSummary();
+  _renderBuildContentsPreview();
+}
+
 async function runBuild(options = {}) {
+  // Clickable controls may pass their DOM Event as the first argument.
+  // Events are UI details, not build API options.
+  if (options && typeof options === 'object'
+      && typeof options.preventDefault === 'function') {
+    options = {};
+  }
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new TypeError('build.run requires an options object');
   }
-  const allowedOptions = new Set(['outDir', 'clean']);
+  const allowedOptions = new Set(['outDir', 'clean', 'targetName']);
   for (const key of Object.keys(options)) {
     if (!allowedOptions.has(key)) throw new TypeError(`Unsupported build option: ${key}`);
   }
@@ -11972,11 +12127,31 @@ async function runBuild(options = {}) {
   if (options.clean !== undefined && typeof options.clean !== 'boolean') {
     throw new TypeError('build clean option must be a boolean');
   }
+  if (options.targetName !== undefined && (typeof options.targetName !== 'string' || !options.targetName.trim())) {
+    throw new TypeError('build targetName must be a non-empty string');
+  }
   if (state.building) return { success: false, error: 'A build is already in progress.' };
   if (!state.projectDir) return { success: false, error: 'No project is open.' };
+  let target;
+  let buildTargetCount = 1;
+  try {
+    const config = resolveBuildTargets(state.projectDir);
+    buildTargetCount = config.targets.length;
+    target = options.targetName
+      ? config.targets.find((candidate) => candidate.name === options.targetName)
+      : _selectedBuildTarget(config);
+    if (!target) throw new Error(`Build target not found: ${options.targetName}`);
+  } catch (error) {
+    clearLog();
+    appendLog('error', error.message);
+    showToast(`Build configuration error: ${error.message}`);
+    _refreshBuildTargets();
+    return { success: false, error: error.message };
+  }
+  const projectKind = target.type;
   const outDir = options.outDir
     ? path.resolve(state.projectDir, options.outDir)
-    : _getBuildOutDir();
+    : _getBuildOutDir(target);
   const shouldClean = options.clean ?? !!$('build-clean')?.checked;
   if (shouldClean && _buildOutputContainsProject(outDir)) {
     const message = 'Refusing to clean this output directory because it contains the project folder.';
@@ -11988,14 +12163,23 @@ async function runBuild(options = {}) {
   const btn = $('btn-build');
   const fill = $('build-btn-fill');
   const label = btn.querySelector('.build-btn-label');
+  const targetSelect = $('build-target-select');
 
-  if (!await saveManifest()) return { success: false, error: 'Could not save the project manifest.' };
+  const editorManifest = target.manifestPath === 'manifest.json' || target.manifestPath === 'novaapp.json';
+  if (editorManifest && projectKind === 'app' && !await saveManifest()) {
+    return { success: false, error: 'Could not save the project manifest.' };
+  }
   state.building = true;
   _studioBuildProgress = 0;
-  _emitStudioPluginEvent('build:start', { projectDirectory: state.projectDir, outputDirectory: outDir });
+  _emitStudioPluginEvent('build:start', {
+    projectDirectory: state.projectDir,
+    outputDirectory: outDir,
+    target: { name: target.name, type: target.type },
+  });
   clearLog();
 
   btn.disabled = false;
+  if (targetSelect) targetSelect.disabled = true;
   btn.className = 'build-btn building';
   fill.style.width = '0%';
   label.textContent = 'Building...';
@@ -12045,8 +12229,9 @@ async function runBuild(options = {}) {
         }
       }
     }
-    result = await build({
+    const buildOptions = {
       projectDir: state.projectDir,
+      targetName: target.name,
       outDir,
       // Swaps the button to the 'compiling' visual state the moment
       // builder.js logs that it's found C/C++ sources, and back to the
@@ -12076,7 +12261,8 @@ async function runBuild(options = {}) {
       integrityMethod,
       signingMethod: signingMethod === 'none' ? undefined : signingMethod,
       signingKey,
-    });
+    };
+    result = await buildTarget(buildOptions);
   } catch (err) {
     result = { success: false, error: err };
     appendLog('error', `Build threw: ${err.message}`);
@@ -12084,6 +12270,7 @@ async function runBuild(options = {}) {
     clearInterval(_buildInterval);
     _buildInterval = null;
     state.building = false;
+    if (targetSelect) targetSelect.disabled = buildTargetCount < 2;
   }
 
   if (result.success) {
@@ -12105,23 +12292,27 @@ async function runBuild(options = {}) {
     _pushBuildEntry({
       ts: Date.now(),
       success: true,
-      name: state.projectName,
-      version: _readProjectVersion(),
+      targetName: target.name,
+      name: target.manifest.name || target.manifest.id || state.projectName,
+      version: target.manifest.version || _readProjectVersion(),
       outFile: result.outFile,
       size: result.outFile ? _readFileSize(result.outFile) : '',
     });
     setTimeout(() => {
       btn.className = 'build-btn';
       fill.style.width = '0%';
-      label.textContent = 'Build Package';
+      label.textContent = _buildButtonLabel();
       btn.disabled = false;
     }, 3000);
     return { success: true, outputFile: result.outFile || null };
   } else {
+    const errorMessage = typeof result.error === 'string'
+      ? result.error
+      : result.error?.message || 'Build failed';
     _studioBuildProgress = 0;
     _emitStudioPluginEvent('build:error', {
       projectDirectory: state.projectDir,
-      error: result.error?.message || 'Build failed',
+      error: errorMessage,
     });
     fill.style.width = '0%';
     btn.className = 'build-btn error';
@@ -12129,15 +12320,16 @@ async function runBuild(options = {}) {
     _pushBuildEntry({
       ts: Date.now(),
       success: false,
-      name: state.projectName,
-      version: _readProjectVersion(),
+      targetName: target.name,
+      name: target.manifest.name || target.manifest.id || state.projectName,
+      version: target.manifest.version || _readProjectVersion(),
     });
     setTimeout(() => {
       btn.className = 'build-btn';
-      label.textContent = 'Build Package';
+      label.textContent = _buildButtonLabel();
       btn.disabled = false;
     }, 3000);
-    return { success: false, error: result.error?.message || 'Build failed' };
+    return { success: false, error: errorMessage };
   }
 }
 
@@ -12203,7 +12395,7 @@ function _renderBuildHistory() {
     name.textContent = `${e.name || 'Unknown'} v${e.version || '?'}`;
     const meta = document.createElement('span');
     meta.className = 'bh-meta';
-    meta.textContent = `${ago}${e.size ? ' \u00b7 ' + e.size : ''}`;
+    meta.textContent = `${ago}${e.targetName ? ` \u00b7 ${e.targetName}` : ''}${e.size ? ' \u00b7 ' + e.size : ''}`;
     info.append(name, meta);
 
     const rerun = document.createElement('span');
@@ -12214,7 +12406,7 @@ function _renderBuildHistory() {
     rerun.innerHTML = _uiIcon('play');
     rerun.addEventListener('click', (ev) => {
       ev.stopPropagation();
-      runBuild();
+      runBuild(e.targetName ? { targetName: e.targetName } : {});
     });
 
     item.append(iconEl, info, rerun);
@@ -12308,6 +12500,11 @@ function _updateSignActionAvailability() {
 // has C/C++ sources that'll need compiling. Purely informational: this
 // never writes state, it only mirrors what runBuild() will read.
 function _updateBuildSummary() {
+  const btn = $('btn-build');
+  if (btn && !state.building && !btn.classList.contains('success') && !btn.classList.contains('error')) {
+    const label = btn.querySelector('.build-btn-label');
+    if (label) label.textContent = _buildButtonLabel();
+  }
   const signingEl = $('build-summary-signing');
   const integrityEl = $('build-summary-integrity');
   const outpathEl = $('build-summary-outpath');
@@ -12340,6 +12537,15 @@ function _updateBuildSummary() {
   integrityEl.className = 'build-summary-value' + (_selectedIntegrityMethod === 'none' ? ' build-summary-value--warn' : '');
 
   outpathEl.textContent = _getBuildOutDir();
+  if (state.projectDir) {
+    try {
+      const target = _selectedBuildTarget();
+      const extension = target.type === 'library' ? '.novalib' : '.novaapp';
+      outpathEl.textContent = path.join(_getBuildOutDir(target), `${target.manifest.id}${extension}`);
+    } catch {
+      outpathEl.textContent = _getBuildOutDir();
+    }
+  }
 
   // C++/native detection -- purely a resting-state visual cue, not a
   // build-blocking check (build() itself still does the real detection +
@@ -12351,11 +12557,11 @@ function _updateBuildSummary() {
   // the 'building'/'success'/'error' classes runBuild() swaps in later --
   // see the style.css entry that scopes '--native' to
   // ':not(.building):not(.success):not(.error)'.
-  const btn = $('btn-build');
   if (btn && state.projectDir) {
     let hasCpp = false;
     try {
-      hasCpp = detectCppSources(state.projectDir).length > 0;
+      const target = _selectedBuildTarget();
+      hasCpp = target.type === 'app' && detectCppSources(state.projectDir, target).length > 0;
     } catch {
       hasCpp = false; // detection failing shouldn't block rendering the summary
     }
@@ -12363,9 +12569,19 @@ function _updateBuildSummary() {
   }
 }
 
-function _getBuildOutDir() {
-  return ($('build-outdir')?.value || '').trim()
+function _getBuildOutDir(target = null) {
+  const outputRoot = ($('build-outdir')?.value || '').trim()
     || (state.projectDir ? path.join(state.projectDir, 'dist') : './dist');
+  if (!state.projectDir) return outputRoot;
+  try {
+    const config = resolveBuildTargets(state.projectDir);
+    if (config.targets.length > 1) {
+      return path.join(outputRoot, (target || _selectedBuildTarget(config)).name);
+    }
+  } catch {
+    return outputRoot;
+  }
+  return outputRoot;
 }
 
 const BUILD_PROFILES_KEY = 'novapack_build_profiles';
@@ -12483,34 +12699,39 @@ function _renderBuildContentsPreview(expandFiles = false) {
     return;
   }
   try {
-    const preview = previewProjectFiles(state.projectDir);
-    const manifest = _readManifest(state.projectDir);
+    const config = resolveBuildTargets(state.projectDir);
+    const target = _selectedBuildTarget(config);
+    const preview = previewProjectFiles(state.projectDir, target);
+    const manifest = target.manifest;
     const entry = manifest?.entry || 'index.html';
     const entryPath = path.resolve(state.projectDir, entry);
     const relativeEntry = path.relative(state.projectDir, entryPath);
     const entryInsideProject = relativeEntry !== '..' && !relativeEntry.startsWith(`..${path.sep}`)
       && !path.isAbsolute(relativeEntry);
     const entryExists = entryInsideProject && fs.existsSync(entryPath);
+    const entryPackaged = entryExists && preview.included.includes(entry);
     host.replaceChildren();
     if (!manifest || manifest._error) {
       const warning = document.createElement('div');
       warning.className = 'build-preview-warning';
       warning.textContent = manifest?._error
         ? `Manifest could not be read: ${manifest._error}`
-        : 'No manifest.json or novaapp.json was found.';
+        : 'No target manifest was found.';
       host.appendChild(warning);
     }
-    if (!entryExists) {
+    if (!entryPackaged) {
       const warning = document.createElement('div');
       warning.className = 'build-preview-warning';
-      warning.textContent = entryInsideProject
-        ? `Entry file “${entry}” is missing. Build will fail until it exists.`
-        : 'The entry file must be inside the project folder.';
+      warning.textContent = !entryInsideProject
+        ? 'The entry file must be inside the project folder.'
+        : !entryExists
+          ? `Entry file “${entry}” is missing. Build will fail until it exists.`
+          : `Entry file “${entry}” is excluded by this target's file rules.`;
       host.appendChild(warning);
     }
     const manifestNote = document.createElement('div');
     manifestNote.className = 'build-preview-manifest';
-    manifestNote.textContent = 'manifest.json / novaapp.json is packaged as app metadata, not as a regular project file.';
+    manifestNote.textContent = `${target.manifestPath} is packaged as target metadata, not as a regular project file.`;
     const included = _previewList('Included project files', preview.included);
     const excluded = _previewList('Excluded files and rules', preview.excluded, 'reason');
     const generated = _previewList('Generated by bundled Emscripten', preview.generated, 'reason');
@@ -12978,8 +13199,7 @@ async function _loadWorkspace(ws) {
   await loadProject(ws.projectDir);
   if (!state.projectDir || !_workspacePathsEqual(state.projectDir, ws.projectDir)) return;
 
-  tabs.length = 0;
-  activeTabIndex = -1;
+  _clearEditorTabs();
   if (window.CM) window.CM.destroy();
   $('file-preview-image')?.classList.add('hidden');
   _renderTabs();
@@ -14479,7 +14699,7 @@ async function inspectFile(filePath) {
   const headerText = document.createElement('div');
   const nameEl = document.createElement('div');
   nameEl.className = 'inspector-app-name';
-  nameEl.textContent = info.manifest?.name || 'Unknown';
+  nameEl.textContent = info.manifest?.name || info.manifest?.id || 'Unknown';
   const idEl = document.createElement('div');
   idEl.className = 'inspector-app-id';
   idEl.textContent = info.manifest?.id || '';
@@ -14500,7 +14720,9 @@ async function inspectFile(filePath) {
   }</span>`;
   const formatBadge = document.createElement('span');
   formatBadge.className = 'badge badge--gray';
-  formatBadge.textContent = info.format ? `Format ${info.format}` : 'Unknown format';
+  formatBadge.textContent = info.packageType === 'library'
+    ? `Library format ${info.format || '1.0'}`
+    : info.format ? `App format ${info.format}` : 'Unknown format';
   badges.append(sigBadge, formatBadge);
   header.append(headerText, badges);
   result.appendChild(header);
@@ -14858,6 +15080,65 @@ function removeRecent(dir) {
   saveStorage();
   renderRecent();
   showToast('Removed from Recents');
+}
+
+async function deleteOpenProject() {
+  if (!state.projectDir) {
+    showToast('No project is open');
+    return;
+  }
+
+  const projectDir = path.resolve(state.projectDir);
+  const projectName = state.projectName || path.basename(projectDir);
+  const protectedDirectories = new Set([
+    path.parse(projectDir).root,
+    path.resolve(os.homedir()),
+    path.resolve(process.cwd()),
+  ]);
+  if (protectedDirectories.has(projectDir)) {
+    await studioAlert('This directory cannot be deleted from NovaByte Studio.', {
+      title: 'Protected project directory',
+    });
+    return;
+  }
+  if (!fs.existsSync(projectDir) || !fs.statSync(projectDir).isDirectory()) {
+    await studioAlert('The project directory no longer exists.', {
+      title: 'Project not found',
+    });
+    return;
+  }
+
+  const confirmed = await studioConfirm(
+    `Permanently delete "${projectName}" and every file inside:\n${projectDir}\n\nThis cannot be undone.`,
+    {
+      title: 'Delete project',
+      confirmLabel: 'Delete project',
+      danger: true,
+    },
+  );
+  if (!confirmed) return;
+
+  try {
+    _emitStudioPluginEvent('project:close', { directory: projectDir, name: projectName });
+    _teardownProjectHandlers();
+    fs.rmSync(projectDir, { recursive: true, force: false });
+    state.projectDir = null;
+    state.projectName = null;
+    state.gitRoot = null;
+    state.gitStatus = null;
+    _clearEditorTabs();
+    window.CM?.destroy();
+    state.recentProjects = state.recentProjects.filter((recent) => recent.dir !== projectDir);
+    saveStorage();
+    renderRecent();
+    _renderTabs();
+    showScreen('welcome');
+    showToast(`Deleted project: ${projectName}`);
+  } catch (error) {
+    await studioAlert(`Could not delete the project: ${error.message}`, {
+      title: 'Project deletion failed',
+    });
+  }
 }
 
 async function copyRecentPath(dir) {
@@ -15452,7 +15733,7 @@ function _readUserTemplates() {
 }
 
 function _npTemplateEntries() {
-  return [...Object.entries(TEMPLATES), ..._readUserTemplates().map((entry) => [entry.id, {
+  const userEntries = _readUserTemplates().map((entry) => [entry.id, {
     name: entry.name,
     description: entry.description,
     icon: USER_TEMPLATE_ICON,
@@ -15463,7 +15744,49 @@ function _npTemplateEntries() {
     verified: entry.verified === true,
     files: Object.fromEntries(Object.entries(entry.files).map(([filename, encoded]) =>
       [filename, () => Buffer.from(encoded, 'base64').toString('utf8')]))
-  }])];
+  }]);
+
+  return [...Object.entries(TEMPLATES), ..._npDedupeCommunityEntries(userEntries, state.selectedTemplate)];
+}
+
+function _npDedupeCommunityEntries(userEntries, selectedTemplate) {
+  const seenCommunityListings = new Map();
+  const deduplicatedEntries = [];
+  for (const [id, template] of userEntries) {
+    const userTemplate = template.userTemplate;
+    if (!userTemplate?.verified || !userTemplate.communityId) {
+      deduplicatedEntries.push([id, template]);
+      continue;
+    }
+
+    const displayKey = [
+      template.name,
+      userTemplate.author,
+      template.description,
+    ].map((value) => String(value || '').trim().toLowerCase()).join('\u0000');
+    const previousIndex = seenCommunityListings.get(displayKey);
+    if (previousIndex === undefined) {
+      seenCommunityListings.set(displayKey, deduplicatedEntries.length);
+      deduplicatedEntries.push([id, template]);
+      continue;
+    }
+
+    const previous = deduplicatedEntries[previousIndex];
+    const previousTemplate = previous[1].userTemplate;
+    if (previousTemplate.id === selectedTemplate) continue;
+    if (id === selectedTemplate) {
+      deduplicatedEntries[previousIndex] = [id, template];
+      continue;
+    }
+    const currentVersion = userTemplate.communityVersion;
+    const previousVersion = previousTemplate.communityVersion;
+    if (semver.valid(currentVersion) && semver.valid(previousVersion)
+        && semver.gt(currentVersion, previousVersion)) {
+      deduplicatedEntries[previousIndex] = [id, template];
+    }
+  }
+
+  return deduplicatedEntries;
 }
 
 function _npGetTemplate(id) {
@@ -16124,7 +16447,8 @@ function _renderNewProjectPreview() {
   const m = _npBuildManifestForPreview();
 
   const previewIconEl = $('np-preview-icon');
-  if (typeof tpl.icon === 'string' && tpl.icon.startsWith('data:image')) {
+  if (typeof tpl.icon === 'string'
+      && (tpl.icon.startsWith('data:image') || tpl.icon.startsWith('file://'))) {
     const img = document.createElement('img');
     img.src = tpl.icon;
     img.alt = '';
@@ -16177,7 +16501,14 @@ function _renderNewProjectPreview() {
   }
 
   // File list
-  const fileNames = [...Object.keys(tpl.files), 'manifest.json'];
+  const fileNames = [
+    ...Object.keys(tpl.files),
+    ...(!tpl.userTemplate && !['library', 'blank'].includes(state.selectedTemplate)
+      || /^data:image\/svg\+xml(?:;|,)/i.test(tpl.userTemplate?.manifest?.icon || '')
+      ? ['icon.svg']
+      : []),
+    'manifest.json',
+  ].filter((filename, index, filenames) => filenames.indexOf(filename) === index);
   if (!fileNames.includes(_npSelectedFile)) {
     _npSelectedFile = fileNames.includes('index.html') ? 'index.html' : fileNames[0];
   }
@@ -16208,27 +16539,44 @@ function _renderNewProjectPreview() {
 // same manifest.json shape create() writes) so what's shown is exactly
 // what create() would write -- not a separate guess at it.
 function _npGenerateFileContent(tpl, filename, m) {
+  if (filename === 'icon.svg') {
+    if (tpl.userTemplate) return _decodeSvgIconDataUri(tpl.userTemplate.manifest.icon) || '';
+    if (tpl.icon?.startsWith('file://')) {
+      return fs.readFileSync(fileURLToPath(tpl.icon), 'utf8');
+    }
+  }
   if (filename === 'manifest.json') {
     if (tpl.userTemplate) {
-      return JSON.stringify({
+      const manifest = {
         ...tpl.userTemplate.manifest,
         id: m.id || 'com.example.myapp',
         name: m.name || tpl.userTemplate.manifest.name,
         version: m.version || tpl.userTemplate.manifest.version || '1.0.0',
+      };
+      if (/^data:image\/svg\+xml(?:;|,)/i.test(manifest.icon || '')) manifest.icon = 'icon.svg';
+      return JSON.stringify(ensureNxfWindowUnit(manifest), null, 2);
+    }
+    if (state.selectedTemplate === 'library') {
+      return JSON.stringify({
+        kind: 'library',
+        id: m.id || 'com.example.format',
+        version: m.version || '1.0.0',
+        entry: 'index.js',
+        exports: ['formatDate'],
       }, null, 2);
     }
-    const manifestObj = {
+    const manifestObj = ensureNxfWindowUnit({
       id: m.id || 'com.example.myapp',
       name: m.name || 'My App',
       version: m.version || '1.0.0',
       description: m.description || '',
       author: m.author || '',
       entry: 'index.html',
-      icon: tpl.icon || 'box',
+      ...(!['library', 'blank'].includes(state.selectedTemplate) ? { icon: 'icon.svg' } : {}),
       permissions: [...(tpl.permissions || [])],
       ...(tpl.optionalPermissions?.length ? { optionalPermissions: [...tpl.optionalPermissions] } : {}),
       permissionReasons: { ...(tpl.permissionReasons || {}) },
-    };
+    });
     if (state.selectedTemplate === 'webapp') {
       manifestObj.url = m.url || 'https://example.com';
       manifestObj.allowNestedWebview = true;
@@ -16436,10 +16784,17 @@ function _createProjectFromUserTemplate(targetDir, template, overrides) {
       ...overrides,
       version: '1.0.0',
     };
+    const templateFiles = { ...template.files };
+    const svgIcon = _decodeSvgIconDataUri(manifest.icon);
+    if (svgIcon !== null) {
+      manifest.icon = 'icon.svg';
+      templateFiles['icon.svg'] = Buffer.from(svgIcon, 'utf8').toString('base64');
+    }
+    Object.assign(manifest, ensureNxfWindowUnit(manifest));
     const manifestPath = path.join(root, 'manifest.json');
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), { flag: 'wx' });
     created.push(manifestPath);
-    for (const [filename, encoded] of Object.entries(template.files)) {
+    for (const [filename, encoded] of Object.entries(templateFiles)) {
       const normalized = path.normalize(filename);
       const relativePath = path.relative(root, path.resolve(root, normalized));
       if (path.isAbsolute(filename) || relativePath === '..' || relativePath.startsWith(`..${path.sep}`)
@@ -16462,6 +16817,25 @@ function _createProjectFromUserTemplate(targetDir, template, overrides) {
     }
     return { success: false, error: error.message };
   }
+}
+
+function _decodeSvgIconDataUri(icon) {
+  if (typeof icon !== 'string') return null;
+  const match = icon.match(/^data:image\/svg\+xml(?:;charset=[^;,]+)?(;base64)?,([\s\S]*)$/i);
+  if (!match) return null;
+
+  let svg;
+  try {
+    svg = match[1]
+      ? Buffer.from(match[2], 'base64').toString('utf8')
+      : decodeURIComponent(match[2]);
+  } catch (error) {
+    throw new Error(`Could not decode template SVG icon: ${error.message}`);
+  }
+  if (!/<svg(?:\s|>)/i.test(svg) || !/<\/svg\s*>/i.test(svg)) {
+    throw new Error('Template SVG icon data is malformed.');
+  }
+  return svg;
 }
 
 // Keep the native input attached until NW.js has completed its picker event;
@@ -18118,9 +18492,9 @@ function openUpdateModal(release, latest) {
   // sanitize before injecting as HTML. Never skip the sanitize step just
   // because "it's our own repo": a compromised token or an edited release
   // is enough to turn this into a script-injection vector.
-  const rawHtml = (typeof markdownit === 'function')
-    ? markdownit({ html: false, linkify: false, typographer: false }).render(body)
-    : `<p>${_escHtml(body)}</p>`; // fallback if markdown-it failed to load
+  const rawHtml = typeof window.nitpickyMd?.render === 'function'
+    ? window.nitpickyMd.render(body)
+    : `<p>${_escHtml(body)}</p>`;
   const cleanHtml = (typeof DOMPurify !== 'undefined')
     ? DOMPurify.sanitize(rawHtml, { USE_PROFILES: { html: true } })
     : _escHtml(body); // if DOMPurify is missing, never inject unsanitized HTML -- show escaped text instead
@@ -18304,6 +18678,9 @@ function init() {
     $('btn-refresh-files')?.addEventListener('click', () => {
       if (state.projectDir) populateFileTree(state.projectDir);
     });
+    $('btn-delete-project')?.addEventListener('click', () => {
+      void deleteOpenProject();
+    });
     $('btn-global-search')?.addEventListener('click', openGlobalSearch);
     $('btn-workspaces')?.addEventListener('click', openWorkspaces);
     _initCommandPalette();
@@ -18382,6 +18759,8 @@ function init() {
       _updateEditorToolbar();
     });
     $('btn-editor-preview')?.addEventListener('click', _togglePreview);
+    $('btn-editor-code')?.addEventListener('click', () => _setSourceFileMode('code'));
+    $('btn-editor-source-preview')?.addEventListener('click', () => _setSourceFileMode('preview'));
     $('btn-editor-font-dec')?.addEventListener('click', () => {
       const current = window.CM?.getSettings();
       if (!current) return;
@@ -18471,11 +18850,16 @@ function init() {
     // lives (the same place _renderPermissionAudit's audit-row explanations
     // point to when someone wants to fix an undeclared permission).
     $('sb-perm-live')?.addEventListener('click', () => switchTab('manifest'));
-    $('btn-build')?.addEventListener('click', runBuild);
+    $('btn-build')?.addEventListener('click', () => { void runBuild(); });
     $('btn-copy-build-path')?.addEventListener('click', _copyBuildOutputPath);
     $('btn-open-build-folder')?.addEventListener('click', _openBuildOutputFolder);
     $('btn-clear-build-log')?.addEventListener('click', clearLog);
     $('btn-preview-build-contents')?.addEventListener('click', () => _renderBuildContentsPreview(true));
+    $('build-target-select')?.addEventListener('change', (event) => {
+      _selectedBuildTargetName = event.currentTarget.value;
+      _updateBuildSummary();
+      _renderBuildContentsPreview();
+    });
     $('btn-build-profile-save')?.addEventListener('click', _saveBuildProfile);
     $('build-profile-select')?.addEventListener('change', (event) => {
       if (event.target.value) _applyBuildProfile(event.target.value);
@@ -18569,7 +18953,7 @@ function init() {
   // Inspector
   _safeInit('inspector', () => {
     $('btn-pick-novaapp')?.addEventListener('click', () => {
-      pickFile('.novaapp', inspectFile);
+      pickFile('.novaapp,.novalib', inspectFile);
     });
     $('btn-compare-novaapps')?.addEventListener('click', () => $('inspector-compare-files')?.click());
     $('inspector-compare-files')?.addEventListener('change', async (event) => {
@@ -18710,6 +19094,7 @@ if (typeof module !== 'undefined' && module.exports) {
     _permissionsForChannel,
     _validateUserTemplate,
     _createProjectFromUserTemplate,
+    _npDedupeCommunityEntries,
     _reviewSimulationBootstrap,
     // State + state mutators -- testable with localStorage mocked.
     state,

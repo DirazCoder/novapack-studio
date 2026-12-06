@@ -18,6 +18,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { pathToFileURL } = require('node:url');
 
 // Manifest fields end up interpolated straight into HTML or JS that becomes
 // a real file loaded in a webview. A name like `</script><script>…` or an id
@@ -72,39 +73,62 @@ function sanitizeUrl(value) {
   }
 }
 
-// Key → [accent color, stroke artwork]. Every template icon goes through
-// makeTemplateIcon() so generated manifests stay small and the icon set
-// stays visually consistent. (native-cpp used to carry a ~3.4 KB base64
-// logo in every generated manifest.json; it now uses the same pipeline.)
-const TEMPLATE_ICON_ART = Object.freeze({
-  blank: ['#6478f5', '<path d="M19 23h26v23H19z"/><path d="m25 17 26 0 0 23M13 29v23h26" />'],
-  webapp: ['#19a58a', '<circle cx="32" cy="32" r="16"/><path d="M16 32h32M32 16c5 5 7 10 7 16s-2 11-7 16c-5-5-7-10-7-16s2-11 7-16z"/>'],
-  browser: ['#477df5', '<rect x="14" y="17" width="36" height="30" rx="5"/><path d="M14 25h36M20 21h.1M25 21h.1M30 21h.1M25 39l6-6 5 5 4-4 7 7"/>'],
-  utility: ['#e1a640', '<path d="M35 17a12 12 0 0 0-14 15L15 38a5 5 0 0 0 7 7l6-6a12 12 0 0 0 15-14l-7 7-8-8z"/><path d="m19 41 .1.1"/>'],
-  game: ['#8263eb', '<path d="M19 25h26a9 9 0 0 1 8 13l-3 6a5 5 0 0 1-8 1l-5-4h-8l-5 4a5 5 0 0 1-8-1l-3-6a9 9 0 0 1 8-13z"/><path d="M24 30v10M19 35h10M41 32h.1M46 37h.1"/>'],
-  dashboard: ['#18a88b', '<rect x="15" y="16" width="34" height="32" rx="4"/><path d="M15 27h34M27 27v21M22 22h.1M28 22h.1M34 22h.1M33 40l5-6 4 3 5-7"/>'],
-  form: ['#ed8e58', '<rect x="19" y="15" width="26" height="34" rx="4"/><path d="M26 24h13M26 32h13M26 40h8M22 24h.1M22 32h.1M22 40h.1"/>'],
-  'markdown-viewer': ['#45a6d8', '<path d="M14 20a4 4 0 0 1 4-4h28a4 4 0 0 1 4 4v24a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4z"/><path d="M20 38V28l5 6 5-6v10M36 35l5-7 5 7M41 28v13"/>'],
-  chat: ['#d46bb2', '<path d="M16 18h32a4 4 0 0 1 4 4v18a4 4 0 0 1-4 4H29l-9 5v-5h-4a4 4 0 0 1-4-4V22a4 4 0 0 1 4-4z"/><path d="M22 29h20M22 36h13"/>'],
-  'native-cpp': ['#3f7fc1', '<path d="m27 24-9 8 9 8M37 24l9 8-9 8"/>'],
-  'notifications-api': ['#df5f78', '<path d="M19 42h26l-4-5V28a9 9 0 0 0-18 0v9zM28 47a4 4 0 0 0 8 0"/>'],
-  'alarms-api': ['#e6a543', '<circle cx="32" cy="34" r="16"/><path d="M32 24v11l8 5M19 17l-5 6M45 17l5 6"/>'],
-  'clipboard-api': ['#5b87ed', '<rect x="19" y="19" width="26" height="31" rx="4"/><path d="M26 19v-4h12v4M25 29h14M25 36h14M25 43h9"/>'],
-  'dialogs-api': ['#d5a248', '<path d="M13 23a4 4 0 0 1 4-4h12l4 5h14a4 4 0 0 1 4 4v16a4 4 0 0 1-4 4H17a4 4 0 0 1-4-4z"/><path d="M32 29v12M26 35h12"/>'],
-  'app-integration-api': ['#56a98e', '<circle cx="20" cy="32" r="5"/><circle cx="44" cy="20" r="5"/><circle cx="44" cy="44" r="5"/><path d="m25 30 14-8M25 34l14 8"/>'],
-  'settings-window-api': ['#7083d9', '<path d="M17 21h30M17 32h30M17 43h30"/><circle cx="27" cy="21" r="4"/><circle cx="39" cy="32" r="4"/><circle cx="29" cy="43" r="4"/>'],
-  'device-apis': ['#54a9ca', '<path d="M32 50s15-14 15-25a15 15 0 1 0-30 0c0 11 15 25 15 25z"/><circle cx="32" cy="25" r="5"/>'],
-  'calendar-contacts-api': ['#5ba78c', '<rect x="15" y="19" width="34" height="30" rx="4"/><path d="M23 15v8M41 15v8M15 28h34M23 35h5M36 35h5M23 42h5"/>'],
-  'data-backup-api': ['#8269d4', '<path d="M17 23h30v24H17z"/><path d="M24 23v-7h16v7M26 34h12M26 40h12"/>'],
-  'events-lifecycle-api': ['#46a59d', '<path d="M14 33h9l5-12 8 23 5-11h9"/><path d="M20 18a17 17 0 0 1 26 5M44 46a17 17 0 0 1-26-5"/>'],
-  'secrets-api': ['#d1a84c', '<rect x="17" y="28" width="30" height="22" rx="4"/><path d="M23 28v-6a9 9 0 0 1 18 0v6M32 36v6"/>'],
-  'share-target-api': ['#4f91d5', '<circle cx="19" cy="32" r="5"/><circle cx="44" cy="19" r="5"/><circle cx="44" cy="45" r="5"/><path d="m24 30 15-9M24 34l15 9"/>'],
+const TEMPLATE_ICON_DIR = path.resolve(__dirname, '../../assets/template-icons');
+
+function _templateIconFile(key) {
+  const safeKey = Object.prototype.hasOwnProperty.call(TEMPLATE_ICON_FILES, key) ? key : 'blank';
+  return path.join(TEMPLATE_ICON_DIR, `${safeKey}.svg`);
+}
+
+const TEMPLATE_ICON_FILES = Object.freeze({
+  blank: true,
+  webapp: true,
+  browser: true,
+  utility: true,
+  game: true,
+  dashboard: true,
+  form: true,
+  'markdown-viewer': true,
+  chat: true,
+  'native-cpp': true,
+  'notifications-api': true,
+  'alarms-api': true,
+  'clipboard-api': true,
+  'dialogs-api': true,
+  'app-integration-api': true,
+  'settings-window-api': true,
+  'device-apis': true,
+  'calendar-contacts-api': true,
+  'data-backup-api': true,
+  'events-lifecycle-api': true,
+  'secrets-api': true,
+  'share-target-api': true,
 });
 
+function makeTemplateIconSvg(key) {
+  return fs.readFileSync(_templateIconFile(key), 'utf8');
+}
+
 function makeTemplateIcon(key) {
-  const [accent, artwork] = TEMPLATE_ICON_ART[key] || TEMPLATE_ICON_ART.blank;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${accent}"/><stop offset="1" stop-color="#1b2850"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="17" fill="url(#bg)"/><circle cx="50" cy="13" r="15" fill="#fff" opacity=".08"/><g fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">${artwork}</g></svg>`;
-  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  return pathToFileURL(_templateIconFile(key)).href;
+}
+
+function ensureNxfWindowUnit(manifest) {
+  const result = { ...manifest };
+  if (result.kind === 'library') return result;
+  if (result.nxf === undefined) result.nxf = 1;
+  if (result.nxf === 1 && result.units === undefined) {
+    result.units = [{
+      name: 'main',
+      run: 'window',
+      file: result.entry,
+      can: [
+        ...(Array.isArray(result.permissions) ? result.permissions : []),
+        ...(Array.isArray(result.optionalPermissions) ? result.optionalPermissions : []),
+      ].filter((permission) => typeof permission === 'string'),
+    }];
+  }
+  return result;
 }
 
 /* ------------------------------------------------------------------ *
@@ -765,6 +789,23 @@ const API_STARTER_TEMPLATES = {
  * ------------------------------------------------------------------ */
 
 const TEMPLATES = {
+  library: {
+    name: 'Shared Library',
+    description: 'ES module shared library packaged as .novalib',
+    icon: makeTemplateIcon('blank'),
+    permissions: [],
+    optionalPermissions: [],
+    permissionReasons: {},
+    files: {
+      'index.js': () => `export function formatDate(value = new Date()) {
+  return new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(value instanceof Date ? value : new Date(value));
+}`,
+    },
+  },
   'native-cpp': {
     name: 'Native C++',
     description: 'C++ compiled to WebAssembly, UI in HTML/CSS/JS',
@@ -2911,18 +2952,26 @@ function create({ targetDir, template = 'blank', manifest, appsRoot } = {}) {
     // file, so generators see exactly the values the packaged app will
     // declare — with defaults applied instead of raw `undefined` leaking
     // into generated titles, headings, and string literals.
-    const normalizedManifest = {
-      id: manifest.id || 'com.example.myapp',
-      name: manifest.name || 'My App',
-      version: manifest.version || '1.0.0',
-      description: manifest.description || '',
-      author: manifest.author || '',
-      entry: 'index.html',
-      icon: tpl.icon || 'box',
-      permissions: [...(tpl.permissions || [])],
-      ...(tpl.optionalPermissions?.length ? { optionalPermissions: [...tpl.optionalPermissions] } : {}),
-      permissionReasons: { ...(tpl.permissionReasons || {}) },
-    };
+    const normalizedManifest = template === 'library'
+      ? {
+          kind: 'library',
+          id: manifest.id || 'com.example.format',
+          version: manifest.version || '1.0.0',
+          entry: 'index.js',
+          exports: ['formatDate'],
+        }
+      : ensureNxfWindowUnit({
+          id: manifest.id || 'com.example.myapp',
+          name: manifest.name || 'My App',
+          version: manifest.version || '1.0.0',
+          description: manifest.description || '',
+          author: manifest.author || '',
+          entry: 'index.html',
+          ...(template !== 'blank' ? { icon: 'icon.svg' } : {}),
+          permissions: [...(tpl.permissions || [])],
+          ...(tpl.optionalPermissions?.length ? { optionalPermissions: [...tpl.optionalPermissions] } : {}),
+          permissionReasons: { ...(tpl.permissionReasons || {}) },
+        });
 
     // Store the sanitized site URL in the manifest as well as the generated
     // wrapper code, so it remains available to tools that inspect the app.
@@ -2942,6 +2991,14 @@ function create({ targetDir, template = 'blank', manifest, appsRoot } = {}) {
 
     fs.writeFileSync(path.join(targetDir, 'manifest.json'), JSON.stringify(normalizedManifest, null, 2));
     created.push('manifest.json');
+
+    if (template !== 'library' && template !== 'blank') {
+      fs.writeFileSync(
+        path.join(targetDir, 'icon.svg'),
+        makeTemplateIconSvg(template),
+      );
+      created.push('icon.svg');
+    }
 
     for (const [filename, contentFn] of Object.entries(tpl.files)) {
       if (!isSafeFilename(filename)) {
@@ -2974,28 +3031,30 @@ function create({ targetDir, template = 'blank', manifest, appsRoot } = {}) {
     // automatically at build time — reference them in HTML as
     // <script src="vendor/library.min.js">. Don't put node_modules here;
     // copy only the built/minified file you need.
-    const vendorDir = path.join(targetDir, 'vendor');
-    createdDirs.push(vendorDir);
-    fs.mkdirSync(vendorDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(vendorDir, 'README.md'),
-      [
-        '# vendor/',
-        '',
-        'Place third-party libraries here as single JS (or CSS) files.',
-        'They are bundled automatically when you build — no CDN needed.',
-        '',
-        'Example:',
-        '  vendor/marked.min.js',
-        '  vendor/chart.min.js',
-        '',
-        'Then reference them in your HTML:',
-        '  <script src="vendor/marked.min.js" defer></script>',
-        '',
-        'Do not put node_modules here — copy only the built/minified file you need.',
-      ].join('\n'),
-    );
-    created.push('vendor/README.md');
+    if (template !== 'library') {
+      const vendorDir = path.join(targetDir, 'vendor');
+      createdDirs.push(vendorDir);
+      fs.mkdirSync(vendorDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(vendorDir, 'README.md'),
+        [
+          '# vendor/',
+          '',
+          'Place third-party libraries here as single JS (or CSS) files.',
+          'They are bundled automatically when you build — no CDN needed.',
+          '',
+          'Example:',
+          '  vendor/marked.min.js',
+          '  vendor/chart.min.js',
+          '',
+          'Then reference them in your HTML:',
+          '  <script src="vendor/marked.min.js" defer></script>',
+          '',
+          'Do not put node_modules here — copy only the built/minified file you need.',
+        ].join('\n'),
+      );
+      created.push('vendor/README.md');
+    }
 
     return { success: true, files: created };
   } catch (error) {
@@ -3004,4 +3063,4 @@ function create({ targetDir, template = 'blank', manifest, appsRoot } = {}) {
   }
 }
 
-module.exports = { TEMPLATES, create };
+module.exports = { TEMPLATES, create, ensureNxfWindowUnit };

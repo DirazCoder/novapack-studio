@@ -11,6 +11,7 @@ const fs    = require('fs');
 const path  = require('path');
 const { execFile } = require('child_process');
 const ignore = require('ignore');
+const { resolveBuildTargets, matchesBuildTarget } = require('./build-config.js');
 
 const AppPackage = (typeof window !== 'undefined' && window.__NB_SDK && window.__NB_SDK['AppPackage'])
   || require('./app-package.js');
@@ -33,11 +34,11 @@ const CPP_SOURCE_EXTENSIONS = new Set(['.cpp', '.cc', '.cxx', '.c']);
  * @param {string} absDir
  * @returns {string[]} Absolute paths to .cpp/.cc/.cxx/.c files, if any
  */
-function detectCppSources(absDir) {
+function detectCppSources(absDir, target = null) {
   const found = [];
   walkProjectFiles(absDir, (full, rel) => {
     if (CPP_SOURCE_EXTENSIONS.has(path.extname(rel).toLowerCase())) found.push(full);
-  });
+  }, target || {});
   return found;
 }
 
@@ -252,11 +253,17 @@ function loadStudioIgnore(absDir) {
   return ig;
 }
 
-function walkProjectFiles(absDir, onFile) {
+function walkProjectFiles(absDir, onFile, target = {}) {
   // .studioignore itself never needs an explicit rule to stay out of the
   // package -- walk() below already skips every dotfile unconditionally,
   // same as .git, .DS_Store, etc.
   const ig = loadStudioIgnore(absDir);
+  const excludedManifests = new Set([
+    'manifest.json',
+    'novaapp.json',
+    'novapack.json',
+    ...(target.manifestPath ? [target.manifestPath] : []),
+  ]);
   const walk = (dir, base = '') => {
     fs.readdirSync(dir).forEach(f => {
       const full = path.join(dir, f);
@@ -268,8 +275,8 @@ function walkProjectFiles(absDir, onFile) {
       if (ig.ignores(isDir ? `${rel}/` : rel)) return;
       if (isDir) {
         if (f !== 'node_modules' && !f.startsWith('.')) walk(full, rel);
-      } else if (f !== 'manifest.json' && f !== 'novaapp.json' && !f.startsWith('.')) {
-        onFile(full, rel);
+      } else if (!excludedManifests.has(rel) && !f.startsWith('.')) {
+        if (matchesBuildTarget(rel, target)) onFile(full, rel);
       }
     });
   };
@@ -285,7 +292,7 @@ function walkProjectFiles(absDir, onFile) {
  * @param {function} [onSkip] - Optional callback(relPath, error) for files that fail to read
  * @returns {Object<string,string>} relative path -> base64-encoded file content
  */
-function collectProjectFiles(absDir, onSkip = () => {}) {
+function collectProjectFiles(absDir, onSkip = () => {}, target = {}) {
   const files = {};
   walkProjectFiles(absDir, (full, rel) => {
     try {
@@ -294,11 +301,11 @@ function collectProjectFiles(absDir, onSkip = () => {}) {
     } catch (e) {
       onSkip(rel, e);
     }
-  });
+  }, target);
   return files;
 }
 
-function previewProjectFiles(projectDir) {
+function previewProjectFiles(projectDir, target = {}) {
   const absDir = path.resolve(projectDir);
   if (!fs.existsSync(absDir) || !fs.statSync(absDir).isDirectory()) {
     throw new Error(`Project directory not found: ${absDir}`);
@@ -326,6 +333,10 @@ function previewProjectFiles(projectDir) {
         visit(full, rel);
       } else if (name === 'manifest.json' || name === 'novaapp.json') {
         excluded.push({ path: rel, reason: 'Manifest is packaged separately' });
+      } else if (name === 'novapack.json' || rel === target.manifestPath) {
+        excluded.push({ path: rel, reason: 'Build configuration and target manifests are packaged separately' });
+      } else if (!matchesBuildTarget(rel, target)) {
+        excluded.push({ path: rel, reason: target.include?.length ? 'Not matched by target include patterns' : 'Excluded by target patterns' });
       } else {
         included.push(rel);
       }
@@ -333,7 +344,7 @@ function previewProjectFiles(projectDir) {
   };
   visit(absDir);
 
-  const generated = detectCppSources(absDir).flatMap((source) => {
+  const generated = target.type === 'library' ? [] : detectCppSources(absDir, target).flatMap((source) => {
     const relative = path.relative(absDir, source).split(path.sep).join('/');
     const js = relative.replace(/\.(cpp|cc|cxx|c)$/i, '.js');
     return [`${js}`, `${js.replace(/\.js$/i, '.wasm')}`]
@@ -357,7 +368,7 @@ function previewProjectFiles(projectDir) {
  * @param {function} [opts.onLog]      - Progress callback (type, message)
  * @returns {{ success: boolean, outFile?: string, error?: string }}
  */
-async function build({ projectDir, outDir, onLog = () => {}, signingKey, signerName, signingMethod, integrityMethod }) {
+async function build({ projectDir, outDir, onLog = () => {}, signingKey, signerName, signingMethod, integrityMethod, target }) {
   const log  = (msg) => onLog('info',    msg);
   const warn = (msg) => onLog('warn',    msg);
   const ok   = (msg) => onLog('success', msg);
@@ -370,17 +381,16 @@ async function build({ projectDir, outDir, onLog = () => {}, signingKey, signerN
       return { success: false, error: 'Directory not found' };
     }
 
-    // Find manifest
-    let manifestPath = path.join(absDir, 'manifest.json');
-    if (!fs.existsSync(manifestPath)) {
-      const alt = path.join(absDir, 'novaapp.json');
-      if (fs.existsSync(alt)) {
-        manifestPath = alt;
-      } else {
-        err('manifest.json not found');
-        return { success: false, error: 'manifest.json not found' };
-      }
+    const buildTarget = target || {
+      type: 'app',
+      manifestPath: fs.existsSync(path.join(absDir, 'manifest.json')) ? 'manifest.json' : 'novaapp.json',
+      include: [],
+      exclude: [],
+    };
+    if (buildTarget.type !== 'app') {
+      throw new Error(`Cannot build target "${buildTarget.name || 'default'}" as an app`);
     }
+    const manifestPath = path.join(absDir, ...buildTarget.manifestPath.split('/'));
 
     let manifest;
     try {
@@ -389,6 +399,14 @@ async function build({ projectDir, outDir, onLog = () => {}, signingKey, signerN
       err(`Invalid manifest: ${e.message}`);
       return { success: false, error: `Invalid manifest: ${e.message}` };
     }
+
+    const manifestValidation = AppPackage.validateManifest(manifest);
+    if (!manifestValidation.valid) {
+      const message = `Invalid manifest: ${manifestValidation.errors.join(', ')}`;
+      err(message);
+      return { success: false, error: message };
+    }
+    manifestValidation.warnings.forEach((warning) => warn(warning));
 
     // Validate required fields
     const required = ['id', 'name', 'version', 'entry'];
@@ -474,7 +492,7 @@ async function build({ projectDir, outDir, onLog = () => {}, signingKey, signerN
     // in the project, they need to become .wasm + .js glue on disk BEFORE
     // collectProjectFiles walks the directory, so the compiled output gets
     // swept into the package the same way any other file would.
-    const cppFiles = detectCppSources(absDir);
+    const cppFiles = detectCppSources(absDir, buildTarget);
     if (cppFiles.length > 0) {
       log(`Found ${cppFiles.length} C/C++ source file(s)`);
       const emsdkRoot = findBundledEmsdk();
@@ -515,7 +533,13 @@ async function build({ projectDir, outDir, onLog = () => {}, signingKey, signerN
     }
 
     // Bundle files
-    const files = collectProjectFiles(absDir, (rel, e) => warn(`Skipping ${rel}: ${e.message}`));
+    const files = collectProjectFiles(absDir, (rel, e) => warn(`Skipping ${rel}: ${e.message}`), buildTarget);
+    const packagedManifestValidation = AppPackage.validateManifest(manifest, files);
+    if (!packagedManifestValidation.valid) {
+      const message = `Invalid target package contents: ${packagedManifestValidation.errors.join(', ')}`;
+      err(message);
+      return { success: false, error: message };
+    }
 
     log(`Bundled ${Object.keys(files).length} file(s)`);
 
@@ -579,10 +603,123 @@ async function build({ projectDir, outDir, onLog = () => {}, signingKey, signerN
 
 // ── Inspect ────────────────────────────────────────────────────────────────
 
+/**
+ * Build a third-party `.novalib` shared library.
+ *
+ * Library manifests use `manifest.json` with:
+ * `kind: "library"`, `id`, `version`, `entry`, `exports`, and optional `styles`.
+ */
+async function buildLibrary({ projectDir, outDir, onLog = () => {}, signingKey, signerName, signingMethod, integrityMethod, target }) {
+  const log = (message) => onLog('info', message);
+  const warn = (message) => onLog('warn', message);
+  const ok = (message) => onLog('success', message);
+  const err = (message) => onLog('error', message);
+
+  try {
+    const absDir = path.resolve(projectDir);
+    if (!fs.existsSync(absDir) || !fs.statSync(absDir).isDirectory())
+      throw new Error('Directory not found');
+
+    const buildTarget = target || { type: 'library', manifestPath: 'manifest.json', include: [], exclude: [] };
+    if (buildTarget.type !== 'library')
+      throw new Error(`Cannot build target "${buildTarget.name || 'default'}" as a library`);
+    const manifestPath = path.join(absDir, ...buildTarget.manifestPath.split('/'));
+    if (!fs.existsSync(manifestPath))
+      throw new Error('manifest.json not found');
+
+    let manifest;
+    try {
+      manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    } catch (error) {
+      throw new Error(`Invalid manifest: ${error.message}`);
+    }
+
+    const files = collectProjectFiles(absDir, (rel, error) => warn(`Skipping ${rel}: ${error.message}`), buildTarget);
+    const validation = AppPackage.validateLibraryManifest(manifest, files);
+    if (!validation.valid)
+      throw new Error(`Invalid library manifest: ${validation.errors.join(', ')}`);
+    validation.warnings.forEach(warn);
+
+    const allowedStyleFiles = new Set(Array.isArray(manifest.styles) ? manifest.styles : []);
+    for (const fileName of Object.keys(files)) {
+      if (/\.js$/i.test(fileName) && fileName !== manifest.entry)
+        throw new Error(`Library package contains an additional JavaScript file: ${fileName}`);
+      if (!/\.css$/i.test(fileName) && fileName !== manifest.entry
+          && !allowedStyleFiles.has(fileName))
+        throw new Error(`Library package contains unsupported file: ${fileName}`);
+      if (/\.css$/i.test(fileName) && !allowedStyleFiles.has(fileName))
+        throw new Error(`Library CSS file must be listed in manifest.styles: ${fileName}`);
+    }
+    if (!Object.prototype.hasOwnProperty.call(files, manifest.entry))
+      throw new Error(`Entry file not found: ${manifest.entry}`);
+
+    log(`Building library ${manifest.id} v${manifest.version}...`);
+    const pkg = {
+      novabyte_lib: '1.0',
+      manifest: { ...manifest, packagedAt: new Date().toISOString() },
+      files,
+      signature: null,
+      signer: null,
+      signing: null,
+      integrity: null,
+      compiled_at: new Date().toISOString(),
+    };
+
+    if (signingKey) {
+      const method = signingMethod || AppPackage.DEFAULT_SIGNING_METHOD || 'ed25519';
+      pkg.signing = { method };
+      pkg.signature = await AppPackage.signPackage(pkg, signingKey, { method });
+      pkg.signer = signerName || 'self-signed';
+      log(`Signed with ${method} (signer: ${pkg.signer})`);
+    } else {
+      warn('Library is unsigned.');
+    }
+
+    const finalIntegrityMethod = integrityMethod !== 'none'
+      ? (integrityMethod || AppPackage.DEFAULT_INTEGRITY_METHOD || 'blake3')
+      : 'none';
+    if (finalIntegrityMethod !== 'none') {
+      pkg.integrity = await AppPackage.computeIntegrity(pkg, finalIntegrityMethod);
+      log(`Integrity: ${finalIntegrityMethod}`);
+    }
+
+    const resolvedOut = outDir || absDir;
+    if (!fs.existsSync(resolvedOut)) fs.mkdirSync(resolvedOut, { recursive: true });
+    const outFile = path.join(resolvedOut, `${manifest.id}.novalib`);
+    fs.writeFileSync(outFile, JSON.stringify(pkg, null, 2));
+
+    const sizeKB = (fs.statSync(outFile).size / 1024).toFixed(2);
+    ok(`Library package created: ${path.basename(outFile)}`);
+    log(`Size: ${sizeKB} KB`);
+    log(pkg.signature ? `Signature: ${pkg.signature.substring(0, 16)}...` : 'Signature: none (unsigned)');
+    return { success: true, outFile };
+  } catch (error) {
+    err(`Build failed: ${error.message}`);
+    return { success: false, error: error.message };
+  }
+}
+
+async function buildTarget({ projectDir, targetName, ...options }) {
+  const onLog = options.onLog || (() => {});
+  try {
+    const config = resolveBuildTargets(projectDir);
+    const target = config.targets.find((candidate) => candidate.name === (targetName || config.defaultTarget));
+    if (!target) throw new Error(`Build target not found: ${targetName}`);
+    const buildOptions = { ...options, projectDir, target, onLog };
+    return target.type === 'library'
+      ? await buildLibrary(buildOptions)
+      : await build(buildOptions);
+  } catch (error) {
+    onLog('error', `Build failed: ${error.message}`);
+    return { success: false, error: error.message };
+  }
+}
+
 function inspect(pkgPath) {
   const pkg = loadPackage(pkgPath);
   return {
-    format:       pkg.novabyte_app,
+    format:       pkg.novabyte_lib || pkg.novabyte_app,
+    packageType:  pkg.novabyte_lib ? 'library' : 'app',
     manifest:     pkg.manifest,
     files:        Object.keys(pkg.files),
     fileCount:    Object.keys(pkg.files).length,
@@ -641,4 +778,4 @@ function listActions(pkgPath) {
   return [...actions].sort();
 }
 
-module.exports = { build, inspect, verify, listActions, loadPackage, collectProjectFiles, walkProjectFiles, previewProjectFiles, detectCppSources, findEmcc, emccInstallHints };
+module.exports = { build, buildLibrary, buildTarget, inspect, verify, listActions, loadPackage, collectProjectFiles, walkProjectFiles, previewProjectFiles, detectCppSources, findEmcc, emccInstallHints };
