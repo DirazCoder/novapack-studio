@@ -7,7 +7,7 @@ payloads, errors, and limits are in [`api-reference.md`](api-reference.md).
 
 ## 1. Start here
 
-| If you want to… | Read… |
+| If you want to | Read |
 |---|---|
 | Build and install a first app | §3 |
 | Find a manifest field | §4 |
@@ -75,7 +75,7 @@ my-apps/
   <body>
     <main>
       <h1>Hello</h1>
-      <p id="status">Starting…</p>
+      <p id="status">Starting</p>
     </main>
   </body>
 </html>
@@ -101,7 +101,7 @@ start().catch(error => {
 The bridge is injected before your app scripts run. The ready handshake runs
 automatically; `novaOS.ready.get()` reads the launch snapshot and is safe to
 call again. Storage is per-app and needs no permission. See
-[`examples.md`](examples.md) for a runnable project and more recipes.
+[`examples.md`](examples.md) for runnable examples.
 
 ### 3.2 Build and export
 
@@ -137,7 +137,7 @@ that you control, such as `com.example.notes`.
 | `guestEntry` | Optional legacy field; if supplied, it is validated as a safe relative package path. The current app runtime does not load it, so do not rely on it as an entry point. |
 | `type`, `url` | Legacy hosted-web-app form: `type: "webapp"` requires an absolute credential-free `http:` or `https:` URL. For new apps, package local app content instead. |
 | `description`, `author`, `email`, `website` | App/listing metadata. |
-| `icon` | Packaged asset path, data URI, or short emoji. A data URI is limited to 512 KiB; a packaged icon asset is preferable. |
+| `icon` | Packaged asset path, data URI, or short emoji. A data-URI string is accepted when `manifest.icon.length <= 524,288` JavaScript UTF-16 code units; the validator does not measure bytes. A packaged icon asset is preferable. |
 | `categories` | Categories used for app discovery and listings. |
 | `permissions` | Required permissions. Include only capabilities the app actually needs. |
 | `optionalPermissions` | Permissions requested only when the user reaches a feature that needs them. |
@@ -214,11 +214,12 @@ errors; exact presentation can vary by install path.
 | File and share handlers | `handles` must use supported keys and arrays of at most 100 valid strings. `shareTarget.mimeTypes` accepts at most 20 valid, unique MIME patterns. |
 | App IPC | `ipc.exports` and `ipc.receives` accept at most 100 unique names each, matching the endpoint/action patterns in [`api-reference.md`](api-reference.md) §5.14. |
 | Uninstall retention | `stores` accepts only `files`, `secrets`, `alarms`, and `config`; each `onUninstall` value must be `keep` or `delete`. |
-| Window sizes and icon | `defaultSize`, `minSize`, and `maxSize`, when provided, must each be a two-item array. Data-URI icons are capped at 512 KiB. |
+| Window sizes and icon | `defaultSize`, `minSize`, and `maxSize`, when provided, must each be a two-item array. A data-URI icon is accepted when `manifest.icon.length <= 524,288` JavaScript UTF-16 code units; this is a string-length check, not a byte-size check. |
 | NXF | Unit declarations are validated as described in [`nxf.md`](nxf.md); unit files must be packaged. |
 
-An error such as `Invalid app ID`, `Invalid entry`, `Missing required
-manifest fields`, or `Unit ... file ... is not among the packaged files`
+An error such as `Invalid app ID "<id>". Must be reverse domain format.`,
+`Invalid entry`, `Missing required manifest fields`, or
+`Unit "<name>" file "<path>" is not among the packaged files`
 requires correcting the manifest or package. Warnings (for example an
 unknown permission or non-semver version) do not grant capabilities and
 should be resolved before release. A valid manifest alone does not establish
@@ -299,7 +300,7 @@ away so downloads cannot race app initialization. The capability bridge is
 inserted before app scripts run.
 
 Do not load JavaScript or ES modules from a remote URL, use remote CSS
-`@import`, or put executable `<script>...</script>` blocks directly in an
+`@import`, or put executable `<script>` blocks directly in an
 HTML file. The package scanner rejects these patterns, and the Content
 Security Policy also does not allow remote script sources. Bundle dependencies
 into package files instead. `eval()` and `new Function()` are blocked;
@@ -477,7 +478,8 @@ reference for current values and exact errors.
 
 ## 13. OS compatibility
 
-The supported app runtime is the NovaByte OS Linux ISO running Chromium.
+The supported app runtime is the NovaByte OS Linux ISO running
+[NW.js 0.121.0](https://nwjs.io/blog/v0.121.0/) with Chromium 158.
 These docs define that environment; other operating systems and browser
 engines are not supported contracts. Within the supported runtime, use
 capability detection instead of assuming every device has every API:

@@ -35,6 +35,24 @@ available options, run `node path/to/novapack-studio/cli/build-app.mjs --help`.
 The app project must have a valid `manifest.json` (or `novaapp.json`) and a
 packaged entry file.
 
+The standalone builder accepts these options:
+
+| Option | Value / behavior |
+|---|---|
+| `--project <dir>` | Project directory; defaults to the current directory. |
+| `--target <name>` | Build one target from `novapack.json`; cannot be combined with `--all`. |
+| `--all` | Build every matching target in `novapack.json`; cannot be combined with `--target`. |
+| `--out <dir>` | Output directory; defaults to `<project>/dist`. |
+| `--integrity <method>` | `blake3` (default), `sha256`, `sha512`, or `none`. |
+| `--signing-key <file>` | Private JWK JSON file; if omitted, the package is unsigned. |
+| `--signing-method <name>` | `ed25519` (default), `ml-dsa-65`, `ed448`, `ecdsa-p256`, `ecdsa-p384`, or `rsa-pss-4096`. |
+| `--signer <name>` | Signer name embedded in the package; requires `--signing-key`. |
+| `--list` | List matching configured targets. |
+| `--help`, `-h` | Show help and exit. |
+
+The CLI rejects unknown options, missing option values, unsupported integrity
+or signing methods, and `--target` combined with `--all`.
+
 ### Configure multiple build targets
 
 By default, the CLI and Studio build one target inferred from the root

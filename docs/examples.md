@@ -63,7 +63,7 @@ app id such as `com.example.hello`.
     <script type="module" src="app.js"></script>
     <title>Hello</title>
   </head>
-  <body><p id="greeting">Starting…</p></body>
+  <body><p id="greeting">Starting</p></body>
 </html>
 ```
 
@@ -73,8 +73,7 @@ app id such as `com.example.hello`.
 // window.nova / window.novaOS are injected before this file runs — no
 // import, no handshake needed. Re-read the launch snapshot if you want it:
 const info = await window.novaOS.ready.get();
-// → { appId: 'com.example.hello', permissions: [...], optionalPermissions: [...],
-//     osVersion, securityPatch, username: null (unless this is a system app) }
+// Returns the launch snapshot documented in api-reference.md §4.12.
 
 await window.novaOS.storage.set('greeting', 'hello');
 const value = await window.novaOS.storage.get('greeting'); // 'hello'
@@ -99,7 +98,7 @@ Export the project as a `.novaapp` using the workflow in
 | Symptom | Typical message |
 |---|---|
 | Missing manifest field | `Missing required field: id` (or another required field) |
-| Invalid app id | `Invalid app ID … Must be reverse domain format.` |
+| Invalid app id | `Invalid app ID "<id>". Must be reverse domain format.` |
 | Non-semver version | Warning; use `x.y.z` for releases |
 | Wrong file selected | `Please select a valid .novaapp package.` |
 | Invalid package JSON | `Package is not valid JSON.` |
@@ -178,9 +177,9 @@ Storage is silent. Users can review app storage usage in Settings.
 | Cause | Error |
 |---|---|
 | Key outside `/^[\w\-. ]+$/` (e.g. `'a/b'`) | `INVALID_ARGS: Invalid storage key`  |
-| Value with cycles / non-JSON | `INVALID_ARGS: Value is not JSON-serializable: …`  |
+| Value with cycles / non-JSON | `INVALID_ARGS: Value is not JSON-serializable: ${e.message}` |
 | Single value > 5 MiB | `STORAGE_FULL: Value exceeds 5242880 byte limit` |
-| Namespace > 256 MiB (or user > 2 GiB) | `STORAGE_FULL: Per-app storage quota exceeded` / `Account storage quota exceeded` |
+| Namespace > 256 MiB (or user > 2 GiB) | `STORAGE_FULL: Storage quota exceeded` / `Account storage quota exceeded` |
 
 A storage service failure makes `get` reject with `STORAGE_READ_FAILED`, so catch it separately from the `null` you get for a missing key. Don't treat a rejected read as "empty" and write defaults over the top of data that may still be there.
 
@@ -201,8 +200,8 @@ const fs = window.novaOS.fs;
 
 // appdata:/ maps to /data/<your-app-id>/ — pass paths relative to that root.
 await fs.appdata.write('notes/todo.txt', 'hello');
-const rec = await fs.appdata.read('notes/todo.txt'); // { data, size, modified,... }
-const dir = await fs.appdata.list('notes');          // { files: [...] }
+const rec = await fs.appdata.read('notes/todo.txt');
+const dir = await fs.appdata.list('notes');
 await fs.appdata.remove('notes/todo.txt');
 ```
 
@@ -309,7 +308,7 @@ const r1 = await n.post({
   tag: 'conv-42',
   actions: [{ id: 'reply', label: 'Reply' }, { id: 'mute', label: 'Mute' }],
 });
-// → { success: true, posted: true, updated: false, id: '…', importance: 'high' }
+// → { success: true, posted: true, updated: false, id: string, importance: string }
 
 // Same tag updates IN PLACE (keeps position; omitted actions/progress are
 // inherited — only explicit actions:[] or progress:null clears them):
@@ -535,8 +534,7 @@ await p.unregister(); // revokes the token and drops the queue
 ```bash
 curl -X POST https://<os-host>/api/push/publish \
   -H 'content-type: application/json' \
-  -d '{"token":"nps_…","title":"New message","body":"Ada says hi",
-       "data":{"conversationId":"c-42"},"id":"msg-7"}'
+  -d "{\"token\":\"$PUSH_TOKEN\",\"title\":\"New message\",\"body\":\"Ada says hi\",\"data\":{\"conversationId\":\"c-42\"},\"id\":\"msg-7\"}"
 ```
 
 The endpoint is untrusted by design; possession of the token is the capability.
@@ -810,7 +808,7 @@ await reg.remove('HKNA/com.example.player/lastPlaylist');           // non-empty
 ### Hive rules and quotas
 
 - Writable with plain `registry.write`: your `HKNA/<appId>/**` subtree and your default `HKNU/software/<appId>/` slice. `HKNU` elsewhere needs `registry.system` (Critical); `HKNS` is system-apps-only; `HKNS/security` needs `registry.system` even to read; `HKND` needs Developer Mode.
-- A manifest `registryScopes: { write: ['HKNU/…'] }` (≤ 32 prefixes) unlocks designated HKNU slices; declaring the field **replaces** the default scope (even an empty object opts out).
+- A manifest `registryScopes: { write: ['HKNU/software/com.example.notes'] }` (≤ 32 prefixes) unlocks the selected HKNU prefix; declaring the field **replaces** the default scope (even an empty object opts out).
 - `HKCU` is an alias for `HKNU`; a bare key path addresses the key's `(default)` value.
 - Engine quotas: path depth 16, name length 64, **value size 256 KB**  → `QUOTA_EXCEEDED`.
 - Writes are audited with your app id as actor.
@@ -848,7 +846,7 @@ All four keys are optional and independent; arrays ≤ 100 strings; `roles` supp
 
 ### Receiving a file open intent
 
-When the user opens a matching file through the desktop, **Open with...**, or a per-type default, the launch options carry a `fileIntent` and the host grants access to that file only. The handler is checked against your current declaration at launch:
+When the user opens a matching file through the desktop, **Open with**, or a per-type default, the launch options carry a `fileIntent` and the host grants access to that file only. The handler is checked against your current declaration at launch:
 
 ```js
 const launchOptions = await window.nova.app.getLaunchOptions();
@@ -867,7 +865,7 @@ A sandboxed file manager can show the OS chooser itself: `await nova.openWith(fi
 
 ### What the user sees
 
-Your app appears in Settings → Default Apps and in **Open with...** menus for matching files. If offered, the chooser can save a per-file-type default.
+Your app appears in Settings → Default Apps and in **Open with** menus for matching files. If offered, the chooser can save a per-file-type default.
 
 ---
 
@@ -935,7 +933,14 @@ const view = await window.nova.browser.createView({
 });
 
 view.addEventListener('url-change', (e) => { address.value = e.detail.url; });
-view.addEventListener('title-change', (e) => { document.title = e.detail.title; });
+view.addEventListener('title-change', async (e) => {
+  document.title = e.detail.title;  // Updates the host document, not the app title bar.
+  try {
+    await window.novaOS.window.setTitle(e.detail.title);
+  } catch (error) {
+    status.textContent = `Title update failed: ${error.message}`;
+  }
+});
 view.addEventListener('state-change', (e) => {
   backBtn.disabled = !e.detail.canGoBack;
 });
@@ -966,7 +971,8 @@ What the user sees: a live page inside your app's content area, bounded to it, w
 const d = window.novaOS.data;
 
 // Subset export (requires data:export)
-const { envelope } = await d.export({ prefix: 'recipes.' });   // or { keys: [...] }
+const { envelope } = await d.export({ prefix: 'recipes.' });
+const { envelope: selectedEnvelope } = await d.export({ keys: ['recipes.pancakes'] });
 await d.import(envelope);   // MERGE only — never deletes keys it doesn't contain
 
 // Full backup (requires data:backup)
@@ -984,7 +990,7 @@ Envelope shape — versioned, checksummed, **pinned to your app id**:
   "kind": "backup",
   "appId": "com.example.myapp",
   "capturedAt": "2026-11-04T12:00:00.000Z",
-  "storage": { "recipes.pancakes": "…" },
+  "storage": { "recipes.pancakes": "1 cup flour, 2 eggs" },
   "counts": { "keys": 1, "bytes": 42 },
   "checksum": "<sha256 hex over key-sorted serialization of storage>"
 }

@@ -312,7 +312,7 @@ method signatures and API-specific errors.
   });
   ```
 - **What the user sees:** standard dialog — "Read emails" · reason · Risk · HIGH · email.
-- **On denial:** app runs; `nova:mail:read` rejects with `PERMISSION_DENIED`. Invalid payloads give `INVALID_ARGS` ('uid is required for action "message"', 'query is required…').
+- **On denial:** app runs; `nova:mail:read` rejects with `PERMISSION_DENIED`. Invalid payloads give `INVALID_ARGS` (`uid is required for action "message"`, `query is required for action "search"`).
 - **Limits tied to this permission:** none documented on the channel.
 - **Overlap guidance:** vs `mail:write`/`send`/`delete` — read is the only non-destructive mail grant; request the others only for compose/send/destruction features.
 
@@ -761,7 +761,7 @@ method signatures and API-specific errors.
 - **Working example:**
   ```js
   const off = await nova.onEvent('app:launched', (evt) => {
-    console.log('launched:', evt.data);
+    console.log('launched:', evt.appId, evt.name, evt.launchCount);
   });
   ```
 - **What the user sees:** standard dialog — "System events" · reason · Risk · MEDIUM · system.
@@ -925,7 +925,7 @@ method signatures and API-specific errors.
 
 ### admin (4)
 
-All four `admin:*` permissions share one extra gate layer: the grant itself requires an **admin-role session** when multi-user is on, and server-mediated `/api` calls additionally need the machine **Admin Access** flag (Settings → Privacy; "Lets apps you've granted admin permissions to … actually use them"). Some admin operations also require administrator eligibility and Admin Access to be enabled. On single-user machines the client-side session check passes for everyone — the grant (and the server flag) is then the effective gate.
+All four `admin:*` permissions share one extra gate layer: the grant itself requires an **admin-role session** when multi-user is on, and server-mediated `/api` calls additionally need the machine **Admin Access** flag in Settings → Privacy. This flag controls whether apps with granted admin permissions may use server-mediated admin operations. Some operations also require administrator eligibility. On single-user machines the client-side session check passes for everyone, so the grant and server flag are the effective gates.
 
 ### `admin:apps` — Risk: high — Category: admin
 - **User-visible label:** "Manage apps (admin)"
@@ -989,7 +989,7 @@ All four `admin:*` permissions share one extra gate layer: the grant itself requ
 
 ### `sandbox:nested-webview` — Risk: critical — Category: sandbox
 - **User-visible label:** "Embed live web content (nested browser view)"
-- **What it unlocks:** `nova:nested-webview` (actions `create`, `command`, `bounds`, `destroy`, …) — a **second renderer process** your app controls: facades `nova.browser.createView(options)` (returns a `NovaBrowserView`) and the `<nova-nested-webview>` custom element (created via `document.createElement('webview')`, which is re-routed). Permitted nested views get a separate stable partition (`persist:app_<id>_webcontent`) and never inherit the app sandbox.
+- **What it unlocks:** `nova:nested-webview` actions `create`, `bounds`, `attribute`, `command`, `destroy`, `freeze`, `unfreeze`, `annotation`, `attach-popup`, and `discard-popup` — a **second renderer process** your app controls: facades `nova.browser.createView(options)` (returns a `NovaBrowserView`) and the `<nova-nested-webview>` custom element (created via `document.createElement('webview')`, which is re-routed). Permitted nested views get a separate stable partition (`persist:app_<id>_webcontent`) and never inherit the app sandbox.
 - **Extra gates:** requires both the manifest opt-in (`allowNestedWebview: true`) and the live permission grant. Each navigation must also use a valid credential-free HTTP(S) URL and have the matching network permission. Without the opt-in, the webview element is inert.
 - **How to request:** manifest `allowNestedWebview: true` (or the permission declaration) plus the grant via manifest prompt or runtime request.
 - **Working example:**

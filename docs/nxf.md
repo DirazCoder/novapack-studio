@@ -51,7 +51,7 @@ every permission must also appear in the app's `permissions` or
 
 Typical validation errors include:
 
-- `Unsupported nxf version ...` for any value other than `1`.
+- `Unsupported nxf version ${JSON.stringify(manifest.nxf)}; this runtime understands 1` for any value other than `1`.
 - `units must be a non-empty array`, `units has more than 16 entries`, or
   `units[i] must be an object`.
 - Invalid or duplicate unit names, an unknown `run` kind, or use of `main`
