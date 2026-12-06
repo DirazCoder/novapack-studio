@@ -13,6 +13,34 @@ signatures and current limits are in [`api-reference.md`](api-reference.md).
 
 ---
 
+## Startup ordering — register queued-event handlers first
+
+Alarms, inbound shares, and push messages can be queued while the app is
+closed. The host flushes queued events immediately after the `nova:ready`
+response, so install listeners synchronously before awaiting unrelated setup:
+
+```js
+const stopAlarm = window.novaOS.alarms.onAlarm(handleAlarm);
+const stopShare = window.novaOS.share.onInbound(handleShare);
+const stopPush = window.novaOS.push.onMessage(handlePush);
+
+function handleAlarm(event) { console.log('alarm', event.name); }
+function handleShare(share) { console.log('share', share.sourceAppId); }
+function handlePush(message) { console.log('push', message.id); }
+async function loadAppState(info) { console.log('starting', info.appId); }
+
+async function start() {
+  const info = await window.novaOS.ready.get();
+  await loadAppState(info);
+}
+
+void start();
+```
+
+Likewise, await `nova.ipc.provide(endpoint, handler)` before advertising the
+provider as ready to other apps. A caller made before the provider registers
+is not held for later delivery.
+
 ## 1. Hello world — from folder to running app
 
 **Goal.** Build, install, and launch a minimal app.
@@ -102,6 +130,8 @@ Export the project as a `.novaapp` using the workflow in
 | Non-semver version | Warning; use `x.y.z` for releases |
 | Wrong file selected | `Please select a valid .novaapp package.` |
 | Invalid package JSON | `Package is not valid JSON.` |
+| Package content flagged | Review the generated files, especially active markup and development-time bundles; do not try to bypass the scanner |
+| Programmatic install returns `SCANNER_UNAVAILABLE` or `SCAN_FAILED` | The scanner could not complete, so the unattended install fails closed; resolve the runtime issue before retrying |
 
 ### Shared-library manifest and import
 

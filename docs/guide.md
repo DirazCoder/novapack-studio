@@ -324,6 +324,71 @@ are not. Use the permission-checked `fetch`/XHR/WebSocket APIs for network
 access. Package scanning is a fail-closed install check, so a flagged package
 cannot be installed through the normal flow.
 
+#### Package content scanner
+
+The scanner checks each packaged file, not just the manifest entry point.
+It uses static byte and text heuristics to identify disguised executables,
+active content in rendered markup, suspicious code obfuscation or dynamic
+code generation, and anomalously encoded text. HTML-like files receive
+active-content checks; script references must be package-local. JavaScript,
+CSS, and other text files are checked heuristically, not fully parsed or
+proven safe. The scanner is not an antivirus engine, and its detection rules
+are implementation details that may change.
+
+Build and inspect the emitted production package. Keep executable code in
+packaged files, avoid inline scripts and remote resources, and do not ship
+eval-based development-tool output (including eval-based source-map modes).
+Large or generated bundles can trigger heuristic checks; do not treat a
+scanner pass as proof that a package is safe.
+
+### 6.4 Browser globals versus NovaByte APIs
+
+Browser globals are not substitutes for OS APIs. They affect the app page or
+invoke Chromium behavior; use the NovaByte facade when the contract requires
+an OS-level effect.
+
+| Browser API | What it does in an app | Use instead |
+|---|---|---|
+| `document.title` | Changes the page title only; it does not set the OS title bar. | `novaOS.window.setTitle(title)` |
+| `window.close()`, `resizeTo()`, `moveTo()` | Do not manage the NovaByte window. | `novaOS.window.close/minimize/maximize/resize()`; there is no app-facing move API. |
+| `localStorage`, `sessionStorage`, IndexedDB, cookies | Governed by the webview origin and Chromium partition, not by `novaOS.storage`. Without both the `sandbox.allowSameOrigin` manifest opt-in and `sandbox:same-origin` grant, the page has an opaque origin, so DOM storage may be unavailable; the host also schedules its app partition for cleanup when the final sandbox closes. Guest sessions use a volatile partition. With the opt-in and grant, browser storage may persist in that app/account partition; it is not the host's session cookie jar or a cross-app store. | `novaOS.storage` for durable structured values; `novaOS.fs.appdata` for app-owned files. |
+| `window.open()` and `<a target="_blank">` | When popups are permitted (they are in the default token set), the OS displays them in its popup overlay and they remain sandboxed by default. Escaping that sandbox requires the top-level `allowPopupsToEscapeSandbox` manifest opt-in and a live `sandbox:escape-popups` grant, checked for each popup. | `novaOS.app.openUrl(url)` for a credential-free HTTP(S) URL in the user's default browser. |
+| `navigator.clipboard` | Chromium clipboard access can be unavailable or denied; it is not the NovaByte permission contract. | `novaOS.clipboard.readText/writeText()` with the matching clipboard permission. |
+| `navigator.geolocation` | The webview's native geolocation permission request is denied. | `novaOS.geolocation.getCurrentPosition()` with `device:geolocation`. |
+| `new Notification()` | Native browser notification permission is not a supported app contract; browser permission requests without an OS mapping are denied. | `novaOS.notifications.show()` or `post()` with `device:notifications`. |
+| `alert()`, `confirm()`, `prompt()` | Chromium modal dialogs (the default sandbox includes `allow-modals`), not NovaByte-styled OS dialogs. | Use app UI for messages and confirmations; `novaOS.dialog` is for OS file pickers. |
+
+Browser storage is separate from the host's `novaOS.storage`, app files, and
+secrets. For user data that must survive a relaunch, use those NovaByte stores
+instead of relying on browser-origin storage or cookies.
+
+Mediated `fetch` does not send the OS host's session cookies: internal requests
+omit credentials and external requests go through the server proxy. Do not put
+usernames or passwords in URLs. `novaOS.app.openUrl()` and WebSocket URLs
+explicitly reject embedded credentials; `fetch` does not promise to strip URL
+userinfo or provide the same validation error, and the underlying fetch may
+fail.
+
+### Best Practices
+
+- Register push, alarm, and inbound-share listeners immediately during
+  startup, before unrelated asynchronous initialization can delay them.
+  Queued events may be delivered as startup completes. Push delivery is
+  at-least-once, so record handled message `id` values and ignore duplicates.
+- Use `capabilities.has()` to check API availability, not as proof of
+  permission. Check `permissions.checkRateLimited()` before prompting, handle
+  a `false` permission result, and handle `PERMISSION_DENIED` from the
+  protected operation at runtime.
+- Bundle production assets under the strict app CSP: no inline `<script>`,
+  `eval()`/`new Function()`, eval-based devtool or source-map output, or remote
+  CDN imports.
+- For progress, update a notification using a stable tag instead of creating
+  a new notification each time; `notifications.post` is limited to 60 calls
+  per minute. Remove event listeners and stop filesystem watches with
+  `off`/`unwatch` when they are no longer needed.
+- Keep credentials out of general `storage`; use `novaOS.secrets` for small
+  secrets and `novaOS.storage` for ordinary app data.
+
 ## 7. Permissions and user consent
 
 Declare required permissions in `permissions` and point-of-use permissions
