@@ -234,7 +234,7 @@ const saved = await window.nova.files.save({
 if (!saved.cancelled) console.log('Saved to', saved.file.path);
 ```
 
-The v2 facade covers both families: `novaOS.dialog.pickOpen({ accept, multiple: true })` (multi-select ≤ 25 files → `files[]` + `file`) and `novaOS.dialog.pickSave({ suggestedName: 'out.txt' })`.
+The v2 facade covers both families: `novaOS.dialog.pickOpen({ accept, multiple: true })` (multi-select ≤ 25 files → `files:{id:string,name:string,content:string,encoding?:'base64',mimeType:string,size:number,path:string}[]` plus the first/legacy `file:{id:string,name:string,content:string,encoding?:'base64',mimeType:string,size:number,path:string}`) and `novaOS.dialog.pickSave({ suggestedName: 'out.txt' })`.
 
 Use `novaOS.dialog.pickSave({ suggestedName: 'out.txt' })`. The underlying styled and system dialog channels accept `suggestedName`; `defaultName` is passed through but is not the save-dialog field read by the implementation.
 
@@ -257,7 +257,7 @@ await nova.ipc('nova:fs:write', { id: opened.file.id, content: 'Updated' });
 
 | Cause | Error |
 |---|---|
-| `accept` malformed | `INVALID_ARGS: accept must be a string or an array of at most 20 MIME types and/or file extensions `  |
+| `accept` malformed | `INVALID_ARGS: accept must be a string or a string[] of at most 20 MIME types and/or file extensions `  |
 | Picked file > 10 MB (10,000,000 bytes) | `FILE_TOO_LARGE`  |
 | Non-text file through `nova:files:open` | `UNSUPPORTED_TYPE: Selected file is not available as text`  |
 | Multi-select > 25 | `LIMIT_REACHED`  |

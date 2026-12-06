@@ -4,8 +4,9 @@ NXF (Nova Execution Format) lets an app define separate window, background,
 and push entry points. Each declared unit can use only the subset of app
 permissions listed for that unit.
 
-Add `nxf: 1` and a `units` list to the app manifest. The window unit must use
-the app's `entry` file; background and push units use their own packaged files:
+Add `nxf: 1` and `units?:{name:string,run:'window'|'background'|'push',file:string,can?:string[]}[]`
+to the app manifest. The window unit must use the app's `entry` file;
+background and push units use their own packaged files:
 
 ```json
 {
@@ -42,12 +43,12 @@ the app's `entry` file; background and push units use their own packaged files:
 
 The package validator returns manifest errors and warnings before install.
 With `nxf: 1`, `units` must either be omitted or be a non-empty array of at
-most 16 unit objects. Each unit must have a unique valid name, a `run` value
-of `window`, `background`, or `push`, and a safe relative `file` path included
-in the package. A window unit must point to the manifest `entry`; only one
-window unit is allowed. `can`, when present, must be an array of strings and
-every permission must also appear in the app's `permissions` or
-`optionalPermissions`.
+most 16 `{name:string,run:'window'|'background'|'push',file:string,can?:string[]}`
+records. Each unit must have a unique valid name, a `run` value of `window`,
+`background`, or `push`, and a safe relative `file` path included in the
+package. A window unit must point to the manifest `entry`; only one window
+unit is allowed. `can?:string[]` may contain only permissions declared in the
+app's `permissions` or `optionalPermissions`.
 
 Typical validation errors include:
 

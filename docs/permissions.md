@@ -352,7 +352,7 @@ method signatures and API-specific errors.
 
 ### `mail:delete` — Risk: critical — Category: email
 - **User-visible label:** "Delete emails"
-- **What it unlocks:** `nova:mail:delete` — `uids` must be a non-empty array; posts `{op:'delete', uids, folder:'INBOX'}` to `/api/email/batch`; responds `{success, deleted: uids.length}`.
+- **What it unlocks:** `nova:mail:delete` — `uids:string[]` must be non-empty; posts `{op:'delete',uids:string[],folder:string}` to `/api/email/batch`; responds `{success:boolean,deleted:number}`.
 - **Extra gates:** same connected-account requirement.
 - **How to request:** manifest and/or runtime.
 - **Working example:**
@@ -555,7 +555,7 @@ method signatures and API-specific errors.
 ### `data:export` — Risk: low — Category: data
 - **User-visible label:** "Export this app’s data"
 - **What it unlocks:** `nova:data:export` and `nova:data:import` — facades `nova.data.export(options)` / `nova.data.import(envelope)` and `novaOS.data.export/import`. Envelope `{novaDataEnvelope:1, format:1, kind:'export', appId, capturedAt, storage, counts, checksum}` with a sha256 checksum over key-sorted storage. Strictly **caller-scoped**: restore/import refuse any envelope whose `appId` is not the caller's (`POLICY_BLOCKED` 'envelope belongs to a different app — envelopes only restore into their own app').
-- **Extra gates:** export requires a `keys` array or a `prefix` string (else `INVALID_ARGS`); import is **merge-only** — it never deletes keys it doesn't contain.
+- **Extra gates:** export requires `keys:string[]` or `prefix:string` (else `INVALID_ARGS`); import is **merge-only** — it never deletes keys it doesn't contain.
 - **How to request:** manifest declaration is auto-granted at launch with no dialog; runtime request shows the standard dialog.
 - **Working example:**
   ```js
@@ -818,7 +818,7 @@ method signatures and API-specific errors.
 
 ### `system:badge` — Risk: low — Category: system
 - **User-visible label:** "Show a badge on the taskbar"
-- **What it unlocks:** `nova:badge:set` and `nova:badge:clear` — facade `novaOS.badge.set(value)` (number → `{count}`, object passthrough) and `novaOS.badge.clear`. Purely presentational, scoped to the app's own taskbar icon; badge state is session-only (read-only global `window.NovaAppBadges`).
+- **What it unlocks:** `nova:badge:set` and `nova:badge:clear` — facade `novaOS.badge.set(value)` accepts a number (sent as `{count:number}`) or `{text:string}`, and `novaOS.badge.clear()`. Purely presentational, scoped to the app's own taskbar icon; badge state is session-only (read-only global `window.NovaAppBadges`).
 - **Extra gates:** none.
 - **How to request:** manifest declaration is auto-granted at launch with no dialog; runtime request shows the standard dialog.
 - **Working example:**

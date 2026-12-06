@@ -143,7 +143,7 @@ that you control, such as `com.example.notes`.
 | `optionalPermissions` | Permissions requested only when the user reaches a feature that needs them. |
 | `permissionReasons` | Map each permission to a clear, user-facing explanation (up to 500 characters). |
 | `buildNumber` | Optional positive integer used to order trusted signed builds. Increment it for each release when using build numbers. |
-| `defaultSize`, `minSize`, `maxSize` | Optional `[widthPx, heightPx]` numeric pairs. Defaults are `defaultSize: [800, 600]`, `minSize: [400, 300]`, and `maxSize: null` (no maximum). Use finite positive pixel values. Validation checks only truthy supplied values for the two-item array shape; it does not validate element types, ranges, or whether the minimum exceeds the maximum. |
+| `defaultSize`, `minSize`, `maxSize` | Optional `[number, number]` pairs `[widthPx, heightPx]`. Defaults are `defaultSize: [800, 600]`, `minSize: [400, 300]`, and `maxSize: null` (no maximum). Use finite positive pixel values. Validation checks only truthy supplied values for the two-item array shape; it does not validate element types, ranges, or whether the minimum exceeds the maximum. |
 | `resizable`, `frame`, `transparent`, `alwaysOnTop`, `startMinimized` | Window behavior. Use `transparent` only when the app UI is designed for it. |
 | `sandbox` | Supported sandbox options. Same-origin access requires both `sandbox.allowSameOrigin: true` and the `sandbox:same-origin` grant. |
 | `allowPopupsToEscapeSandbox` | Opt-in for OAuth-style popups; it also requires the `sandbox:escape-popups` grant. |
@@ -209,12 +209,12 @@ errors; exact presentation can vary by install path.
 | Required fields and identity | `id`, `name`, `version`, and `entry` are required. App ids use reverse-domain format; the legacy `webapp_` form has a separate lowercase id pattern. |
 | Package paths | `entry` and optional `guestEntry` must be safe relative paths (no absolute paths, traversal segments, backslashes, colons, or control characters); `entry` must be included in the package. A root `unrestrictedEntry` must be a packaged JavaScript file. |
 | Version and build | A non-`x.y.z` version is a warning. `buildNumber`, when present, must be a positive safe integer. |
-| Permissions | `permissions` must be an array. Unknown permission names are warnings, not custom grants. `system:root` must be required (not optional) and paired with `unrestrictedEntry`. |
-| Permission reasons | `permissionReasons` must be an object; each value must be a non-empty string of at most 500 characters. Unknown or undeclared permission keys are warnings. |
-| File and share handlers | `handles` must use supported keys and arrays of at most 100 valid strings. `shareTarget.mimeTypes` accepts at most 20 valid, unique MIME patterns. |
-| App IPC | `ipc.exports` and `ipc.receives` accept at most 100 unique names each, matching the endpoint/action patterns in [`api-reference.md`](api-reference.md) §5.14. |
-| Uninstall retention | `stores` accepts only `files`, `secrets`, `alarms`, and `config`; each `onUninstall` value must be `keep` or `delete`. |
-| Window sizes and icon | `defaultSize`, `minSize`, and `maxSize`, when provided, must each be a two-item array. A data-URI icon is accepted when `manifest.icon.length <= 524,288` JavaScript UTF-16 code units; this is a string-length check, not a byte-size check. |
+| Permissions | `permissions` must be `string[]`. Unknown permission names are warnings, not custom grants. `system:root` must be required (not optional) and paired with `unrestrictedEntry`. |
+| Permission reasons | `permissionReasons` must be `{[permission:string]:string}`; each value must be a non-empty string of at most 500 characters. Unknown or undeclared permission keys are warnings. |
+| File and share handlers | `handles` must use supported keys whose values are `string[]` of at most 100 valid strings. `shareTarget.mimeTypes` is `string[]` with at most 20 valid, unique MIME patterns. |
+| App IPC | `ipc.exports` and `ipc.receives` are `string[]` with at most 100 unique names each, matching the endpoint/action patterns in [`api-reference.md`](api-reference.md) §5.14. |
+| Uninstall retention | `stores` has optional `files`, `secrets`, `alarms`, and `config` entries; each `onUninstall` value must be `keep` or `delete`. |
+| Window sizes and icon | `defaultSize`, `minSize`, and `maxSize`, when provided, must each be `[number, number]`. A data-URI icon is accepted when `manifest.icon.length <= 524,288` JavaScript UTF-16 code units; this is a string-length check, not a byte-size check. |
 | NXF | Unit declarations are validated as described in [`nxf.md`](nxf.md); unit files must be packaged. |
 
 An error such as `Invalid app ID "<id>". Must be reverse domain format.`,
