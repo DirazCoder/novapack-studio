@@ -74,7 +74,7 @@ app id such as `com.example.hello`.
 // import, no handshake needed. Re-read the launch snapshot if you want it:
 const info = await window.novaOS.ready.get();
 // → { appId: 'com.example.hello', permissions: [...], optionalPermissions: [...],
-//     osVersion, securityPatch, username: undefined }
+//     osVersion, securityPatch, username: null (unless this is a system app) }
 
 await window.novaOS.storage.set('greeting', 'hello');
 const value = await window.novaOS.storage.get('greeting'); // 'hello'
@@ -150,7 +150,7 @@ await s.set('greeting', 'hello');            // mutation → undefined
 await s.set('prefs', { theme: 'dark' });     // any JSON value
 const v = await s.get('greeting');           // 'hello' (or null when absent)
 const keys = await s.keys();               // ['greeting', 'prefs'] (ordered)
-const { usage, budget } = await s.usage(); // bytes; budget = your 256 MB default
+const { usage, budget } = await s.usage(); // bytes; budget = your 256 MiB default
 await s.remove('greeting');
 await s.clear();                           // wipes ONLY this app's namespace
 ```
@@ -164,8 +164,8 @@ const { value } = await nova.ipc('nova:storage:get', { key: 'greeting' });
 
 ### Quota behavior
 
-- **Storage budget: 256 MB per app by default.** The OS may configure it.
-- **Per-value cap: 5 MB** — a larger value rejects with `STORAGE_FULL`.
+- **Storage budget: 256 MiB per app by default.** The OS may configure it.
+- **Per-value cap: 5 MiB (5,242,880 bytes)** — a larger value rejects with `STORAGE_FULL`.
 - Storage quota failures reject with `STORAGE_FULL`; handle the error rather
   than assuming a write succeeded.
 
@@ -179,8 +179,8 @@ Storage is silent. Users can review app storage usage in Settings.
 |---|---|
 | Key outside `/^[\w\-. ]+$/` (e.g. `'a/b'`) | `INVALID_ARGS: Invalid storage key`  |
 | Value with cycles / non-JSON | `INVALID_ARGS: Value is not JSON-serializable: …`  |
-| Single value > 5 MB | `STORAGE_FULL: Value exceeds 5242880 byte limit` |
-| Namespace > 256 MB (or user > 2 GB) | `STORAGE_FULL: Per-app storage quota exceeded` / `Account storage quota exceeded` |
+| Single value > 5 MiB | `STORAGE_FULL: Value exceeds 5242880 byte limit` |
+| Namespace > 256 MiB (or user > 2 GiB) | `STORAGE_FULL: Per-app storage quota exceeded` / `Account storage quota exceeded` |
 
 A storage service failure makes `get` reject with `STORAGE_READ_FAILED`, so catch it separately from the `null` you get for a missing key. Don't treat a rejected read as "empty" and write defaults over the top of data that may still be there.
 
@@ -199,11 +199,11 @@ For anything bigger than key/value or for file-shaped data, use Example 3 or Exa
 ```js
 const fs = window.novaOS.fs;
 
-// appdata:/ maps to /data/<your-app-id>/ — no permission, no path juggling.
-await fs.appdata.write('appdata:/notes/todo.txt', 'hello');
-const rec = await fs.appdata.read('appdata:/notes/todo.txt'); // { data, size, modified,... }
-const dir = await fs.appdata.list('appdata:/notes');          // { files: [...] }
-await fs.appdata.remove('appdata:/notes/todo.txt');
+// appdata:/ maps to /data/<your-app-id>/ — pass paths relative to that root.
+await fs.appdata.write('notes/todo.txt', 'hello');
+const rec = await fs.appdata.read('notes/todo.txt'); // { data, size, modified,... }
+const dir = await fs.appdata.list('notes');          // { files: [...] }
+await fs.appdata.remove('notes/todo.txt');
 ```
 
 Raw `nova:fs:*` paths start at `/data/` and are scoped to your app: `/data/notes.txt` becomes `/data/<your-app-id>/notes.txt`. Two rules:
@@ -218,9 +218,11 @@ Raw `nova:fs:*` paths start at `/data/` and are scoped to your app: `/data/notes
 const opened = await window.nova.files.open();
 if (!opened.cancelled) {
   const f = opened.file;               // { id, name, path, mimeType, size, content }
-  // Binary files come back as base64 with f.encoding === 'base64'.
+  // Host-path binary files come back as base64 with f.encoding === 'base64';
+  // VFS picks must be text or the open call rejects with UNSUPPORTED_TYPE.
   // f.id is a picked-file token: usable with nova:fs:* for THIS sandbox's
-  // lifetime — read AND write, that file only.
+  // lifetime — read/write only that file using raw payloads { id } and
+  // { id, content }; novaOS.fs.read/write take path strings instead.
 }
 
 // SAVE: the user chooses the destination; you supply the bytes.
@@ -257,7 +259,7 @@ await nova.ipc('nova:fs:write', { id: opened.file.id, content: 'Updated' });
 | Cause | Error |
 |---|---|
 | `accept` malformed | `INVALID_ARGS: accept must be a string or an array of at most 20 MIME types and/or file extensions `  |
-| Picked file > 10 MB | `FILE_TOO_LARGE`  |
+| Picked file > 10 MB (10,000,000 bytes) | `FILE_TOO_LARGE`  |
 | Non-text file through `nova:files:open` | `UNSUPPORTED_TYPE: Selected file is not available as text`  |
 | Multi-select > 25 | `LIMIT_REACHED`  |
 | Reading another app's `/data` | `NOT_FOUND` (ownership enforced. |
@@ -537,7 +539,13 @@ curl -X POST https://<os-host>/api/push/publish \
        "data":{"conversationId":"c-42"},"id":"msg-7"}'
 ```
 
-The endpoint is untrusted by design; the token is the capability.4`). Success `200 {delivered:true}`; offline `202 {delivered:false, reason:'device-offline'}`; unknown token `404 {delivered:false, reason:'unknown-token'}`; malformed fields `400` with reasons `invalid-token|invalid-title|invalid-body|invalid-id|invalid-data|data-too-large`.
+The endpoint is untrusted by design; possession of the token is the capability.
+Its global per-IP rate limit is **100 requests per 15 minutes by default**
+(configurable with `RATE_LIMIT_MAX_REQUESTS` and `RATE_LIMIT_WINDOW_MS`); excess
+requests receive HTTP `429`. Success is `200 {delivered:true}`; offline is
+`202 {delivered:false, reason:'device-offline'}`; an unknown token is
+`404 {delivered:false, reason:'unknown-token'}`; malformed fields return `400`
+with reasons `invalid-token|invalid-title|invalid-body|invalid-id|invalid-data|data-too-large`.
 
 ### Delivery ladder (re-checked on every message)
 
@@ -549,7 +557,8 @@ The endpoint is untrusted by design; the token is the capability.4`). Success `2
 | Closed, data-only | Queued (≤ 8), delivered after next `nova:ready` with `queued: true` |
 | Revoked / disabled / uninstalled | Dropped at the door |
 
-Message caps at the publish endpoint: `title` ≤ 200, `body` ≤ 2000, `data` a JSON object ≤ 4 KB, `id` ≤ 64 chars.
+Message caps at the publish endpoint: `title` ≤ 200, `body` ≤ 2000, `data` a
+JSON object whose serialized UTF-8 encoding is ≤ 4096 bytes, and `id` ≤ 64 chars.
 
 The server stores up to 64 pending messages per token for seven days in SQLite. The OS acknowledges a message after accepting it into its delivery ladder; until then the server retries it on reconnect and periodically on a live stream. This is at-least-once delivery: a message can be repeated if the acknowledgement is lost. Apps should use their own `id` for deduplication. No per-day publish-volume budget is implemented. The enforced limits are the payload field caps above and the server's global `/api/*` rate limiter.
 
@@ -655,9 +664,10 @@ Nothing — this is app-to-app plumbing. Treat request and response data as untr
 
 ```js
 const off = window.novaOS.share.onInbound(async (share) => {
-  // share.file contains {id, name, mimeType, size}; read it through the scoped FS API.
+  // share.file contains {id, name, mimeType, size}; use the raw channel to read by id.
   if (share.file) {
-    importFile(await window.novaOS.fs.read({ id: share.file.id }));
+    const file = await window.nova.ipc('nova:fs:read', { id: share.file.id });
+    importFile(file.data, file.encoding);
   } else {
     importSnippet(share.text ?? share.url);
   }
@@ -670,7 +680,7 @@ MIME patterns accept `type/*` and `*/*` wildcards; ≤ 20 patterns, no duplicate
 
 - Delivery is **user-mediated**: the other app opens the sheet, the OS lists at most **6 matching targets**, and the user's pick is the consent.
 - A live sandbox gets the `nova:share:inbound` push immediately; a closed target has the entry **queued (max 8)** and delivered right after its next launch with `queued: true`. The pick may open your window; the push never starts an app by itself.
-- Text is clamped to `title` ≤ 120 / `text` ≤ 4000 chars. Files are limited to 25 MiB and offered only to MIME-matching targets. The OS copies a selected file into the receiving app's private the recipient app’s private storage and sends its `{id, name, mimeType, size}` descriptor; the target reads it using `novaOS.fs.read({id})`. The recipient app controls how long it keeps the copy.
+- Text is clamped to `title` ≤ 120 / `text` ≤ 4000 chars. Files are limited to 25 MiB and offered only to MIME-matching targets. The OS copies a selected file into the recipient app's private storage and sends its `{id, name, mimeType, size}` descriptor. Read the file by id through the raw `nova:fs:read` channel; the recipient app controls how long it keeps the copy.
 
 ### What the user sees
 
@@ -980,7 +990,7 @@ Envelope shape — versioned, checksummed, **pinned to your app id**:
 }
 ```
 
-Validation rules: kind must match the channel (`restore` wants `backup`, `import` wants `export`) → `INVALID_ARGS`; an envelope whose `appId` isn't you → `POLICY_BLOCKED: envelope belongs to a different app — envelopes only restore into their own app`; checksum mismatch → `INVALID_ARGS: envelope checksum mismatch — the data is corrupt or was modified` (nothing is written); values over the 5 MB per-value cap are reported per-key in `failedKeys` instead of failing the call. Export requires a selector and caps `keys` at 1000. The OS never stores envelopes for you — persist them via `nova.files.save` or your own export flow.
+Validation rules: kind must match the channel (`restore` wants `backup`, `import` wants `export`) → `INVALID_ARGS`; an envelope whose `appId` isn't you → `POLICY_BLOCKED: envelope belongs to a different app — envelopes only restore into their own app`; checksum mismatch → `INVALID_ARGS: envelope checksum mismatch — the data is corrupt or was modified` (nothing is written); values over the 5 MiB per-value cap are reported per-key in `failedKeys` instead of failing the call. Export requires a selector and caps `keys` at 1000. The OS never stores envelopes for you — persist them via `nova.files.save` or your own export flow.
 
 What the user sees: whatever file flow you build around it. Secrets are never included (Example 11).
 

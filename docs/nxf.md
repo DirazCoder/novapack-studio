@@ -72,5 +72,10 @@ may ignore NXF metadata and run only the ordinary app entry point; they do not
 enforce per-unit permission limits. Do not rely on NXF as a security boundary
 unless the target runtime supports it.
 
+After a push unit launches successfully, its sandbox is destroyed after
+**10 seconds**. This is a fixed execution deadline; a push unit cannot extend
+it. Tier-1 background wake units have their separate `system:background`
+deadline, documented in [`api-reference.md`](api-reference.md) §7.9.
+
 For the full manifest reference, see [`guide.md`](guide.md) §4. For the
 permission and grant behavior, see [`permissions.md`](permissions.md).

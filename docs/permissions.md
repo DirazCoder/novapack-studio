@@ -559,7 +559,7 @@ method signatures and API-specific errors.
 - **How to request:** manifest declaration is auto-granted at launch with no dialog; runtime request shows the standard dialog.
 - **Working example:**
   ```js
-  const envelope = await nova.data.export({ keys: ['settings', 'notes'] });
+  const { envelope } = await nova.data.export({ keys: ['settings', 'notes'] });
   // later, possibly on a new install of the SAME app:
   await nova.data.import(envelope);
   ```
@@ -575,12 +575,12 @@ method signatures and API-specific errors.
 - **How to request:** manifest declaration is auto-granted at launch; runtime request shows the standard dialog.
 - **Working example:**
   ```js
-  const snapshot = await nova.data.backup();
+  const { envelope: snapshot } = await nova.data.backup();
   await nova.data.restore(snapshot, { clearFirst: true });
   ```
 - **What the user sees:** no dialog at launch; runtime request shows "Back up and restore this app’s data" with the standard anatomy.
 - **On denial:** app runs; both channels reject with `PERMISSION_DENIED`.
-- **Limits tied to this permission:** restored values are subject to the per-value **5 MB** cap (`failedKeys` entries carry the byte-limit reason).
+- **Limits tied to this permission:** restored values are subject to the per-value **5 MiB (5,242,880 bytes)** cap (`failedKeys` entries carry the byte-limit reason).
 - **Overlap guidance:** see `data:export`.
 
 ### `secrets:store` — Risk: medium — Category: data
@@ -622,7 +622,7 @@ method signatures and API-specific errors.
 
 ### `system:info` — Risk: medium — Category: system
 - **User-visible label:** "System information"
-- **What it unlocks:** `nova:system:info` → `{os: {version, securityPatch, username, uptime}}` (note: `username` is exposed to any holder) and `nova:settings:get` — supported user-facing settings such as region, timezone, and username. Facade: `novaOS.settings.get(key)` → stored value or `undefined`.
+- **What it unlocks:** `nova:system:info` → `{os: {version, securityPatch, username, uptime}}` (note: `username` is exposed to any holder) and `nova:settings:get` — supported user-facing settings such as region, timezone, and username. Facade: `novaOS.settings.get(key)` → stored value or `undefined`; the complete readable-key allowlist is in [`api-reference.md`](api-reference.md) §4.12.
 - **Extra gates:** none.
 - **How to request:** manifest and/or runtime.
 - **Working example:**
@@ -876,7 +876,7 @@ method signatures and API-specific errors.
   ```
 - **What the user sees:** standard dialog — "Receive push messages from its own server" · reason · Risk · MEDIUM · system.
 - **On denial:** app runs; `register`/`unregister` reject with `PERMISSION_DENIED` and no message is ever delivered or queued.
-- **Limits tied to this permission:** host message queue 8; server pending mailbox 64/token for seven days; title ≤ 200; body ≤ 2000; `data` ≤ 4096 bytes; id ≤ 64; reconnect backoff 1/2/5/15 s; notification-rung display bounded by the 10/min notification budget.
+- **Limits tied to this permission:** host message queue 8; server pending mailbox 64/token for seven days; successful NXF push-unit launches run for at most 10 s before sandbox teardown; title ≤ 200; body ≤ 2000; serialized `data` ≤ 4096 UTF-8 bytes; id ≤ 64; reconnect backoff 1/2/5/15 s; notification-rung display bounded by the 10/min notification budget. Backend publishes also share the global per-IP limit (100 requests/15 min by default; excess requests return HTTP 429).
 - **Overlap guidance:** for notifications while open, `device:notifications` alone is enough; `push:receive` is specifically for server-initiated delivery (including while closed, via rungs 2–4).
 
 ### `registry.read` — Risk: low — Category: system

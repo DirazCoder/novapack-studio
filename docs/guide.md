@@ -134,6 +134,7 @@ that you control, such as `com.example.notes`.
 | `name` | Display name shown in the launcher, windows, and permission prompts. |
 | `version` | User-facing version string. Use semantic versions for releases. |
 | `entry` | Main HTML file, relative to the app directory and included in the package. |
+| `guestEntry` | Optional legacy field; if supplied, it is validated as a safe relative package path. The current app runtime does not load it, so do not rely on it as an entry point. |
 | `type`, `url` | Legacy hosted-web-app form: `type: "webapp"` requires an absolute credential-free `http:` or `https:` URL. For new apps, package local app content instead. |
 | `description`, `author`, `email`, `website` | App/listing metadata. |
 | `icon` | Packaged asset path, data URI, or short emoji. A data URI is limited to 512 KiB; a packaged icon asset is preferable. |
@@ -142,7 +143,7 @@ that you control, such as `com.example.notes`.
 | `optionalPermissions` | Permissions requested only when the user reaches a feature that needs them. |
 | `permissionReasons` | Map each permission to a clear, user-facing explanation (up to 500 characters). |
 | `buildNumber` | Optional positive integer used to order trusted signed builds. Increment it for each release when using build numbers. |
-| `defaultSize`, `minSize`, `maxSize` | Initial, minimum, and optional maximum window dimensions as `[width, height]`. |
+| `defaultSize`, `minSize`, `maxSize` | Optional `[widthPx, heightPx]` numeric pairs. Defaults are `defaultSize: [800, 600]`, `minSize: [400, 300]`, and `maxSize: null` (no maximum). Use finite positive pixel values. Validation checks only truthy supplied values for the two-item array shape; it does not validate element types, ranges, or whether the minimum exceeds the maximum. |
 | `resizable`, `frame`, `transparent`, `alwaysOnTop`, `startMinimized` | Window behavior. Use `transparent` only when the app UI is designed for it. |
 | `sandbox` | Supported sandbox options. Same-origin access requires both `sandbox.allowSameOrigin: true` and the `sandbox:same-origin` grant. |
 | `allowPopupsToEscapeSandbox` | Opt-in for OAuth-style popups; it also requires the `sandbox:escape-popups` grant. |
@@ -465,17 +466,21 @@ reference for current values and exact errors.
 |---|---|
 | Storage value | 5 MiB per key/value; app quota is configurable |
 | Permission reason | 500 characters |
-| File picker | 10 MiB per file; multi-select up to 25 files |
+| File picker | 10 MB (10,000,000 bytes) per file; multi-select up to 25 files |
 | Notification channels | 32 per app |
 | Notification posts | 10 new posts/minute; tagged updates have a separate budget |
 | WebSocket | 4 sockets per app; 1 MiB frames; 30 sends/second |
 | App-to-app IPC | 256 KiB payload by default; 25-second reply timeout |
 | Named alarms | 32 per app; recurring period at least 15 minutes |
+| Push delivery | Host queue 8; server mailbox 64 messages/token for 7 days; NXF push-unit sandbox deadline 10 seconds |
 | Permission prompts | 3 requests per permission per minute before cooldown |
 
 ## 13. OS compatibility
 
-Use capability detection instead of assuming every device has every API:
+The supported app runtime is the NovaByte OS Linux ISO running Chromium.
+These docs define that environment; other operating systems and browser
+engines are not supported contracts. Within the supported runtime, use
+capability detection instead of assuming every device has every API:
 
 ```js
 if (window.novaOS.capabilities.has('storage.v2')) {
